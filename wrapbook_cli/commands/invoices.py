@@ -132,7 +132,7 @@ def register(cli):
         pid = project_arg(project_id)
         apply = apply and not dry_run()
         if apply:
-            require_writes("Requesting an agent")
+            require_writes("Requesting an agent", submit=True)
         data = with_wrapbook(lambda wb: inv_mod.request_agent(wb, pid, agent_email, apply=apply))
         if data is None:
             return

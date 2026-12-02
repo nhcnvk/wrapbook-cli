@@ -70,7 +70,8 @@ To actually write, add `--apply` (or `--confirm` for `timecard submit`).
 ## Rules
 1. **Show the dry run and get the user's explicit OK before any `--apply` or `--confirm`.** Writes stay
    refused until the user has checked one real save and run `config set writes_verified true`. Never set that
-   flag or `WRAPBOOK_ALLOW_UNVERIFIED=1` yourself.
+   flag (or `submit_verified`, which timecard submit and agent requests also need) or
+   `WRAPBOOK_ALLOW_UNVERIFIED=1` yourself.
 2. Don't compute pay. Report Wrapbook's numbers from `timecard show` and `earnings stub`.
 3. Times accept `07:00`, `7am`, `7:30pm`, `19:30` or `7.5`. A meal is a range (`13:00-13:30`): at most 2 per day,
    and each must fall inside the shift. Overnight wraps produce a warning; ask the user to check them in Wrapbook.

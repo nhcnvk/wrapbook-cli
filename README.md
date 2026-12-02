@@ -130,6 +130,7 @@ Run `wrapbook-cli` with no arguments to start an interactive REPL.
   1. Stage the days, then run `timecard save` and read the dry run.
   2. Run `WRAPBOOK_ALLOW_UNVERIFIED=1 wrapbook-cli timecard save --apply`, then check it in Wrapbook.
   3. Run `wrapbook-cli config set writes_verified true`.
+- **Submitting has its own switch.** `timecard submit --confirm` and `agent request --apply` send something to the production, so they also need `config set submit_verified true`. Turn it on after you've watched one submit dry run (`timecard submit` without `--confirm`) on a filled draft.
 - Profile, bank, tax-withholding and notification settings are read-only. SSN and bank numbers are masked to the last 4 digits.
 
 ## Using it from an AI agent

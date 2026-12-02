@@ -92,15 +92,24 @@ def dry_run() -> bool:
     return bool(_ctx_obj().get("dry_run"))
 
 
-def require_writes(what: str):
+def require_writes(what: str, submit: bool = False):
+    """Refuse real writes until enabled. Saves need writes_verified; anything that sends something to
+    the production (timecard submit, agent requests) also needs submit_verified."""
     sess = get_session()
-    if sess.get_config("writes_verified") or os.environ.get("WRAPBOOK_ALLOW_UNVERIFIED") == "1":
+    if os.environ.get("WRAPBOOK_ALLOW_UNVERIFIED") == "1":
         return
-    raise click.UsageError(
-        f"{what} would write to Wrapbook, but the write path has not been verified on a real week yet. "
-        "Re-run without --apply to see the exact form data. Once one real save has been checked in "
-        "Wrapbook, run `config set writes_verified true` (or set WRAPBOOK_ALLOW_UNVERIFIED=1 for one run)."
-    )
+    if not sess.get_config("writes_verified"):
+        raise click.UsageError(
+            f"{what} would write to Wrapbook, but the write path has not been verified on a real week yet. "
+            "Re-run without --apply to see the exact form data. Once one real save has been checked in "
+            "Wrapbook, run `config set writes_verified true` (or set WRAPBOOK_ALLOW_UNVERIFIED=1 for one run)."
+        )
+    if submit and not sess.get_config("submit_verified"):
+        raise click.UsageError(
+            f"{what} sends it to the production, and that step hasn't been checked on a real timecard yet. "
+            "Run it without --confirm/--apply to see what would be clicked, then "
+            "`config set submit_verified true` once you're happy with it."
+        )
 
 
 def project_arg(project_id):
@@ -454,7 +463,7 @@ def timecard_submit(confirm, project_id, submission_id):
     pid, sid = project_arg(project_id), timecard_arg(submission_id)
     confirm = confirm and not dry_run()
     if confirm:
-        require_writes("Submitting the timecard")
+        require_writes("Submitting the timecard", submit=True)
     res = with_wrapbook(lambda wb: wb.discover_submit(pid, sid, confirm=confirm))
     if res is None:
         return
@@ -812,10 +821,10 @@ def config_show():
 
 
 @config.command("set")
-@click.argument("key", type=click.Choice(["writes_verified"]))
+@click.argument("key", type=click.Choice(["writes_verified", "submit_verified"]))
 @click.argument("value", type=click.Choice(["true", "false"]))
 def config_set(key, value):
-    """Set a setting (writes_verified true|false)."""
+    """Set a setting: writes_verified (real saves) or submit_verified (timecard submit, agent requests)."""
     get_session().set_config(key, value == "true")
     emit({key: value == "true"}, lambda d: click.echo(f"{key} = {value}"))
 

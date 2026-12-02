@@ -494,3 +494,11 @@ def test_parse_worker_profile():
     assert p["items"]["Payment Method"] == "Direct deposit: Checking"
     assert p["items"]["End of Year Tax Forms"] == "Delivered digitally"
     assert p["items"]["Loan-Out Info"] == "Loan out information to be completed."
+
+
+def test_cli_submit_needs_its_own_flag(runner):
+    r, m, tmp = runner
+    assert r.invoke(m.cli, ["config", "set", "writes_verified", "true"], obj={}).exit_code == 0
+    m._session = None
+    out = r.invoke(m.cli, ["timecard", "submit", "--confirm", "--project", "1", "501"], obj={})
+    assert out.exit_code == 2 and "submit_verified" in out.output
