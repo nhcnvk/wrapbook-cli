@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# Never commit Wrapbook data
+*.pdf
+paystub-*
+wrapbook-tax/
+wrapbook-docs/
+session.json
+test-targets.json
