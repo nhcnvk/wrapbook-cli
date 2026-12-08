@@ -6,7 +6,7 @@ handle_error, require_writes, dry_run, project_arg, timecard_arg, get_session).
 
 import importlib
 
-PLUGINS = ["allowances_ext", "earnings", "account", "invoices"]
+PLUGINS = ["allowances_ext", "earnings", "account", "invoices", "invites"]
 
 
 def register_all(cli):

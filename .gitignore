@@ -13,3 +13,7 @@ wrapbook-tax/
 wrapbook-docs/
 session.json
 test-targets.json
+
+# Rust
+target/
+RUST_PORT_PROGRESS.md
