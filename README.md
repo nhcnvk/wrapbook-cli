@@ -23,12 +23,29 @@ Every command can return JSON, so AI agents can use it too.
 More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Install
+**Download a binary** from the [latest release](https://github.com/nhcnvk/wrapbook-cli/releases/latest). Each file is a single executable with a `.sha256` checksum:
+
+| System | File |
+|---|---|
+| macOS, Apple Silicon | `wrapbook-cli-macos-arm64` |
+| macOS, Intel | `wrapbook-cli-macos-x86_64` |
+| Windows | `wrapbook-cli-windows-x86_64.exe` |
+| Linux x86_64 (static) | `wrapbook-cli-linux-x86_64` |
+| Linux arm64 (static) | `wrapbook-cli-linux-arm64` |
+
+```bash
+# macOS / Linux: make it executable and put it on your PATH
+chmod +x wrapbook-cli-macos-arm64 && mv wrapbook-cli-macos-arm64 /usr/local/bin/wrapbook-cli
+xattr -d com.apple.quarantine /usr/local/bin/wrapbook-cli   # macOS only: the binary isn't signed
+```
+On Windows, rename it to `wrapbook-cli.exe` and put it in a folder on your PATH; SmartScreen may warn the first time because it isn't signed.
+
+**Or build from source** (Rust 1.88+):
 ```bash
 cargo install --git https://github.com/nhcnvk/wrapbook-cli
-# or: git clone https://github.com/nhcnvk/wrapbook-cli && cd wrapbook-cli && cargo build --release
-#     (the binary is then target/release/wrapbook-cli)
 ```
-You need Rust 1.88+ (edition 2024; the code uses let chains) and Google Chrome or Chromium. There's no Playwright, Python or libatomic dependency: the binary talks to Chrome directly.
+
+Either way you need Google Chrome or Chromium installed. There's no Playwright, Python or other runtime dependency: the binary talks to Chrome directly.
 
 ## Log in
 Three ways, all ending in the same dedicated Chrome session:
