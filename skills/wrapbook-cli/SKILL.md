@@ -24,6 +24,8 @@ wrapbook-cli auth status          # "Logged in to Wrapbook."
 - If it reports `BrowserNotRunning` or `AuthError`, run `wrapbook-cli auth login --no-wait` to open the Wrapbook
   Chrome login window for the human (on a headless Linux server add `--display :N` for their xrdp/VNC session),
   tell them to log in there including MFA, then run `wrapbook-cli auth login` to wait until they have.
+- When the user is done with Wrapbook for this session, run `wrapbook-cli browser stop` (closes the Chrome and ends the
+  login) unless they want it left open.
 - **The human must do the login.** Never try to automate it, and never ask for their password or MFA code.
 
 ## Read (safe, use freely)

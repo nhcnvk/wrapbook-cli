@@ -56,6 +56,7 @@ fn own_commands() -> Vec<(&'static str, Command)> {
                 .arg(Arg::new("display").long("display").help("X display for the window (default $DISPLAY or $WRAPBOOK_DISPLAY)")),
         ),
         ("browser", Command::new("status").about("Show whether the dedicated Chrome is reachable.")),
+        ("browser", Command::new("stop").about("Close the dedicated Chrome, which also logs you out of Wrapbook (log in again with `auth login`).")),
         ("auth", Command::new("status").about("Check that the dedicated Chrome is logged in to Wrapbook.")),
         (
             "auth",
@@ -139,6 +140,12 @@ fn run_own(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option<Resu
             });
             Ok(())
         }
+        ("browser", "stop") => (|| {
+            let closed = backend::stop_browser()?;
+            let data = json!({"stopped": closed, "was_running": closed, "cdp": backend::cdp_url()});
+            ctx.emit(&data, |d| println!("{}", if d["stopped"] == true { "Closed the Wrapbook Chrome. You're logged out; run `wrapbook-cli auth login` next time." } else { "The Wrapbook Chrome wasn't running." }));
+            Ok(())
+        })(),
         ("auth", "status") => (|| {
             let res = ctx.wb()?.status()?;
             ctx.emit(&res, |_| println!("Logged in to Wrapbook."));

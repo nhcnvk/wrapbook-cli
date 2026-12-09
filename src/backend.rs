@@ -180,6 +180,24 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
 }
 
 /// Open a foreground Chrome window on the Wrapbook login/projects page. The window is left open.
+/// Close the dedicated Chrome (all its windows), which also ends the Wrapbook login: the session
+/// cookie only lives in that browser's memory. Returns false if it wasn't running.
+pub fn stop_browser() -> Result<bool> {
+    let Some(info) = cdp_version(Duration::from_secs(2)) else { return Ok(false) };
+    let ws = info["webSocketDebuggerUrl"].as_str().ok_or_else(|| wb("Chrome gave no DevTools websocket URL"))?;
+    let mut cdp = Cdp::connect(ws)?;
+    // Chrome closes the socket as it exits, so an error here is expected.
+    let _ = cdp.call(None, "Browser.close", json!({}), Duration::from_secs(5));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if cdp_version(Duration::from_millis(500)).is_none() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err(wb("Chrome did not close within 10s"))
+}
+
 pub fn open_login_window() -> Result<()> {
     let info = cdp_version(Duration::from_secs(2)).ok_or_else(|| {
         WbError::new("BrowserNotRunning", format!("The dedicated Wrapbook Chrome is not running on {}.", cdp_url()))

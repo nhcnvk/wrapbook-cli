@@ -30,15 +30,17 @@ cargo install --git https://github.com/nhcnvk/wrapbook-cli
 ```
 You need Rust 1.88+ (edition 2024; the code uses let chains) and Google Chrome or Chromium. There's no Playwright, Python or libatomic dependency: the binary talks to Chrome directly.
 
-## Log in (once per Chrome session)
+## Log in (once per session)
 ```bash
 wrapbook-cli auth login               # opens the Wrapbook Chrome window, waits while you log in (incl. MFA)
 wrapbook-cli auth status              # → Logged in to Wrapbook.
+# ... work ...
+wrapbook-cli browser stop             # closes that Chrome, which also logs you out
 ```
 `auth login` starts the dedicated Chrome if needed (use `--display :N` on a headless Linux box with xrdp/VNC), opens a login window if one is needed, and returns once you're logged in (`--timeout SECS`, default 600; `--no-wait` just opens the window). It never reads or types your password or MFA code. It returns at once if you're already logged in.
 
 The lower-level option is `wrapbook-cli browser start` (just launches the Chrome); then log in at app.wrapbook.com in that window. Chrome is found on Linux, macOS and Windows; set `WRAPBOOK_CHROME` to use a specific executable.
-Keep that Chrome running. Wrapbook's session cookie lives only in the browser's memory. If Chrome restarts, log in again.
+Wrapbook's session cookie lives only in that Chrome's memory, so the login lasts as long as the window stays open. `browser stop` closes it and ends the login; nothing is kept on disk between sessions beyond the Chrome profile itself.
 
 ## Commands
 Put `--json` before any command to get machine-readable output.

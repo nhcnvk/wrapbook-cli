@@ -88,3 +88,15 @@ fn chrome_override_to_missing_file_errors() {
     let m = v["message"].as_str().unwrap();
     assert!(m.contains("WRAPBOOK_CHROME") && m.contains("/nonexistent/chrome-xyz"), "{m}");
 }
+
+#[test]
+fn browser_stop_when_not_running_is_a_noop() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wrapbook-cli"))
+        .args(["--json", "browser", "stop"])
+        .env("WRAPBOOK_CDP_URL", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["stopped"], false);
+}
