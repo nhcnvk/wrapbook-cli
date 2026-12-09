@@ -942,3 +942,59 @@ fn timecard_show_json_via_cli() {
     assert_eq!(d["submission_id"], json!(sid));
     assert!(!arr(&d["days"], "days").is_empty());
 }
+
+#[test]
+#[ignore = "live: needs the logged-in Wrapbook Chrome"]
+fn timecard_rates_lists_options() {
+    let home = TempDir::new();
+    let (pid, sid) = targets().draft();
+    let res = j(home.path(), &["timecard", "rates", &id(sid), "--project", &id(pid)]);
+    let rates = arr(&res["rates"], "rates");
+    assert!(!rates.is_empty(), "draft form has no rate");
+    for r in rates {
+        assert!(!s(&r["id"]).is_empty());
+    }
+    println!("{} rate(s)", rates.len());
+}
+
+/// Mixed week on a multi-rate draft: 2 prep days + 3 shoot days, dry run only.
+#[test]
+#[ignore = "live: needs the logged-in Wrapbook Chrome and a multi-rate draft"]
+fn fill_mixed_rates_dry_run() {
+    let home = TempDir::new();
+    let (pid, sid) = targets().draft();
+    let week_start = pin_draft(home.path());
+    let res = j(home.path(), &["timecard", "rates"]);
+    let rates = arr(&res["rates"], "rates").clone();
+    assert!(rates.len() >= 2, "needs a draft on a deal with more than one rate");
+    let (first, second) = (s(&rates[0]["id"]).to_string(), s(&rates[1]["id"]).to_string());
+    let before = snapshot(home.path(), pid, sid);
+    let dates: Vec<String> = (0..5).map(|i| (week_start + Duration::days(i)).to_string()).collect();
+    for (i, d) in dates.iter().enumerate() {
+        let rate = if i < 2 { &second } else { &first };
+        j(home.path(), &["timecard", "set-day", d, "--start", "8am", "--end", "7pm", "--rate", rate]);
+    }
+    let res = j(home.path(), &["timecard", "save"]);
+    assert_eq!(res["applied"], false);
+    let reported = arr(&res["rates"], "rates");
+    assert_eq!(reported.len(), 5);
+    let fd = form_map(&res);
+    let day_only: Vec<&str> = arr(&res["worked_day_only"], "worked_day_only").iter().map(s).collect();
+    for (i, d) in dates.iter().enumerate() {
+        let want = if i < 2 { &second } else { &first };
+        let idx = shift_index(&fd, d);
+        assert_eq!(values(&fd, &shift_key(&idx, "rate_id")), [want.as_str()], "rate for day {i}");
+        assert_eq!(s(&reported[i]["rate_id"]), want);
+        if !day_only.contains(&d.as_str()) {
+            assert_eq!(values(&fd, &shift_key(&idx, "detail_attributes][localized_end_at")), ["7:00PM"]);
+        }
+    }
+    // The CLI never saved: the dry run left the draft alone.
+    assert_eq!(snapshot(home.path(), pid, sid), before, "dry run changed the draft!");
+
+    // A matcher hitting nothing is an error naming the options.
+    j(home.path(), &["timecard", "unstage"]);
+    j(home.path(), &["timecard", "set-day", &dates[0], "--start", "8am", "--end", "7pm", "--rate", "zzz-no-such-rate"]);
+    let err = try_j(home.path(), &["timecard", "save"]).unwrap_err();
+    assert!(err.contains("No rate matches"), "unexpected error: {err}");
+}

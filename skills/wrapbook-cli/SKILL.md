@@ -61,6 +61,8 @@ Downloads (to a folder the user chooses):
 ```bash
 wrapbook-cli project use <pid> && wrapbook-cli timecard use <sid>     # sid must be a Draft
 wrapbook-cli timecard set-day 2026-11-19 --start 8am --end 7pm --meal 1pm-2pm   # stages locally
+wrapbook-cli timecard rates                                            # multi-rate deal: list selectable rates
+wrapbook-cli timecard set-day 2026-11-20 --start 8am --end 7pm --rate prep   # per-day rate: id or unique part of label
 wrapbook-cli import crewcall "Report.csv" --stage                     # or stage days from Crew Call
 wrapbook-cli --json timecard save                                     # dry run: exact form data, saves nothing
 wrapbook-cli kit add --date D --daily 500 --units 1 --items-file kit.txt --file quote.pdf          # dry run

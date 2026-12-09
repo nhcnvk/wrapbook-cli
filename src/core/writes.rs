@@ -59,6 +59,41 @@ const JS_FILL_TIMECARD: &str = r#"
 }
 "#;
 
+const JS_SET_RATES: &str = r#"
+(days) => {
+  const form = document.querySelector('form[id^="form_payables_submission_"]');
+  if (!form) return {error: 'Timecard edit form not found (timecard is not a draft, or the page changed)'};
+  const dateInputs = [...form.querySelectorAll('input[name$="[date]"][name^="payables_submission[shifts_attributes]"]')];
+  const byDate = Object.fromEntries(dateInputs.map(i => [i.value, i.name.match(/\[(\d+)\]\[date\]/)[1]]));
+  const rates = [];
+  let changed = 0;
+  for (const d of days) {
+    if (!d.rate) continue;
+    const idx = byDate[d.date];
+    if (idx === undefined) return {error: `Date ${d.date} is not on this timecard (week has ${Object.keys(byDate).join(', ')})`};
+    const el = form.querySelector(`[name="payables_submission[shifts_attributes][${idx}][rate_id]"]`);
+    if (!el) return {error: `No rate field on ${d.date}; this deal has no rate choice`};
+    const options = el.tagName === 'SELECT'
+      ? [...el.options].filter(o => o.value).map(o => [o.value, (o.text || '').trim()])
+      : [[el.value, el.value]];
+    const list = options.map(o => `${o[0]} = ${o[1]}`).join('; ');
+    const m = String(d.rate).trim(), lm = m.toLowerCase();
+    let hits = options.filter(o => o[0] === m);
+    if (!hits.length) hits = options.filter(o => lm && o[1].toLowerCase().includes(lm));
+    if (hits.length === 0) return {error: `No rate matches '${d.rate}' on ${d.date}. Rates: ${list}`};
+    if (hits.length > 1) return {error: `Rate '${d.rate}' is ambiguous on ${d.date}. Rates: ${list}`};
+    const [id, label] = hits[0];
+    if (el.value !== id) {
+      el.value = id;
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+      changed++;
+    }
+    rates.push({date: d.date, rate_id: id, label});
+  }
+  return {rates, changed};
+}
+"#;
+
 const JS_DISCOVER_SUBMIT: &str = r#"
 () => {
   const cssPath = el => {
@@ -115,12 +150,27 @@ fn click_and_navigate(tab: &mut Tab<'_>, selector: &str, last: bool, timeout: Du
 
 /// Fill days on a draft timecard form. Dry run unless apply (then clicks Save).
 ///
-/// days: [{"date": "YYYY-MM-DD", "fields": {localized_*: "h:mmAM" | ""}}]
+/// days: [{"date": "YYYY-MM-DD", "fields": {localized_*: "h:mmAM" | ""}, "rate": optional id or label substring}]
 pub fn fill_timecard(wb: &mut Wrapbook, project_id: i64, submission_id: i64, days: &Value, apply: bool) -> Result<Value> {
     let mut tab = wb.tab(&format!("/u/projects/{project_id}/submissions/{submission_id}/edit"))?;
+    let mut rates = Value::Null;
+    if days.as_array().is_some_and(|a| a.iter().any(|d| d["rate"].as_str().is_some_and(|r| !r.is_empty()))) {
+        let r = tab.eval(JS_SET_RATES, days.clone())?;
+        if let Some(e) = r.get("error").filter(|e| !e.is_null() && e.as_str() != Some("")) {
+            bail!("WrapbookError", "{}", e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()));
+        }
+        if r["changed"].as_i64().unwrap_or(0) > 0 {
+            // Wrapbook fetches the rate-dependent fields (Turbo stream) after the change.
+            tab.wait_network_idle(Duration::from_secs(15))?;
+        }
+        rates = r["rates"].clone();
+    }
     let mut result = tab.eval(JS_FILL_TIMECARD, days.clone())?;
     if let Some(e) = result.get("error").filter(|e| !e.is_null() && e.as_str() != Some("")) {
         bail!("WrapbookError", "{}", e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()));
+    }
+    if !rates.is_null() {
+        put(&mut result, "rates", rates);
     }
     put(&mut result, "applied", json!(false));
     if apply {

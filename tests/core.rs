@@ -637,3 +637,67 @@ fn parse_worker_profile() {
     assert_eq!(p["items"]["End of Year Tax Forms"], "Delivered digitally");
     assert_eq!(p["items"]["Loan-Out Info"], "Loan out information to be completed.");
 }
+
+// ── per-day rate ─────────────────────────────────────────────────────────
+
+fn rate_options() -> Vec<(String, String)> {
+    vec![
+        ("11".into(), "Test Spot - Non-Union - 2nd AC (Shoot) - $925/10-hour day".into()),
+        ("22".into(), "Test Spot - Non-Union - 1st AC (Prep) - $950/10-hour day".into()),
+        ("33".into(), "Test Spot - Non-Union - 1st AC (Shoot) - $1,000/10-hour day".into()),
+    ]
+}
+
+#[test]
+fn match_rate_unique_ambiguous_none() {
+    let o = rate_options();
+    assert_eq!(tc::match_rate(&o, "prep").unwrap().0, "22");
+    assert_eq!(tc::match_rate(&o, "  PREP ").unwrap().0, "22");
+    assert_eq!(tc::match_rate(&o, "2nd ac").unwrap().0, "11");
+    assert_eq!(tc::match_rate(&o, "$1,000").unwrap().0, "33");
+    // exact id wins even though "22" is also a substring of nothing else, and "11" is not a label substring
+    assert_eq!(tc::match_rate(&o, "33").unwrap().0, "33");
+    // several labels contain "shoot"
+    let e = tc::match_rate(&o, "shoot").unwrap_err().to_string();
+    assert!(e.contains("ambiguous") && e.contains("22 = "), "{e}");
+    let e = tc::match_rate(&o, "grip").unwrap_err().to_string();
+    assert!(e.contains("No rate matches") && e.contains("11 = "), "{e}");
+    assert!(tc::match_rate(&o, "").is_err());
+    // single-rate deal: matches its id or label only
+    let one = vec![("7".to_string(), "Solo - $900/day".to_string())];
+    assert_eq!(tc::match_rate(&one, "7").unwrap().0, "7");
+    assert!(tc::match_rate(&one, "prep").is_err());
+}
+
+#[test]
+fn rate_staging_copy_and_summary() {
+    let mut day = tc::build_day("2026-11-20", Some("7am"), Some("7pm"), &[], false).unwrap();
+    tc::set_rate(&mut day, " prep ").unwrap();
+    assert_eq!(day["rate"], "prep");
+    assert_eq!(day["summary"]["rate"], "prep");
+    assert!(tc::set_rate(&mut day, "  ").is_err());
+    let copy = tc::copy_day(&day, "2026-11-21").unwrap();
+    assert_eq!(copy["rate"], "prep");
+    assert_eq!(copy["summary"]["rate"], "prep");
+    let plain = tc::build_day("2026-11-20", Some("7am"), Some("7pm"), &[], false).unwrap();
+    assert!(tc::copy_day(&plain, "2026-11-21").unwrap().get("rate").is_none());
+}
+
+#[test]
+fn cli_rate_stage_copy_staged() {
+    let d = tmpdir("cli-rate");
+    let out = run(&d, &["timecard", "set-day", "2026-11-20", "--start", "7am", "--end", "7pm", "--rate", "prep"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout.trim(), "Staged 2026-11-20: 07:00-19:00 rate 'prep' (12.0 h on the clock)");
+    assert_eq!(run(&d, &["timecard", "copy-day", "2026-11-20", "2026-11-21"]).code, 0);
+    run(&d, &["timecard", "set-day", "2026-11-22", "--start", "8am", "--end", "6pm"]);
+    let out = run(&d, &["--json", "timecard", "staged"]);
+    let data: Value = serde_json::from_str(&out.stdout).unwrap();
+    let st = data["staged"].as_array().unwrap();
+    assert_eq!(st[0]["rate"], "prep");
+    assert_eq!(st[1]["rate"], "prep");
+    assert_eq!(st[1]["summary"]["rate"], "prep");
+    assert!(st[2].get("rate").is_none());
+    let out = run(&d, &["timecard", "set-day", "2026-11-23", "--start", "8am", "--end", "6pm", "--rate", " "]);
+    assert_eq!(out.code, 1);
+}

@@ -53,13 +53,17 @@ wrapbook-cli week list | week new <start>     # open a timecard for a week (dry 
 wrapbook-cli timecard use <timecard_id>       # pin a draft
 wrapbook-cli timecard show                    # Wrapbook's computed days, OT, penalties, allowances
 wrapbook-cli timecard set-day 2026-11-19 --start 8am --end 7pm --meal 1pm-2pm
-wrapbook-cli timecard copy-day 2026-11-19 2026-11-20
+wrapbook-cli timecard copy-day 2026-11-19 2026-11-20   # copies the times and the rate
+wrapbook-cli timecard rates                   # rates you can pick per day (multi-rate deals)
+wrapbook-cli timecard set-day 2026-11-21 --start 8am --end 6pm --rate prep
 wrapbook-cli timecard staged
 wrapbook-cli timecard save                    # dry run: fills the real form, prints the exact data, saves nothing
 wrapbook-cli timecard save --apply            # saves the draft
 wrapbook-cli timecard submit [--confirm]      # submit for approval
 wrapbook-cli notes list | notes add "text"    # notes to payroll on a timecard
 ```
+`--rate` picks a day's rate on deals with more than one (prep vs shoot, say). It takes an exact rate id or part of the rate's label, case-insensitive, and must match exactly one rate; `timecard rates` lists them. Matching happens at `timecard save` against the live form (an unknown or ambiguous rate is an error that lists the options). Wrapbook defaults every day to the first rate. On a single-rate deal `--rate` works only if it matches that rate. `import crewcall --rate` applies one rate to all imported days. The dry run lists the chosen `rates` per date.
+
 On day-rate deals Wrapbook records worked days only. `timecard save` then marks each staged day worked and doesn't send start/end/meal times, and the dry run says so (`worked_day_only`).
 
 **Kit/box fees and allowances**
@@ -129,7 +133,7 @@ On a contractor deal ("Invoice based payment"), the weekly submission *is* your 
 
 **Crew Call import**
 ```bash
-wrapbook-cli import crewcall "Job Report.csv" [--stage]                     # call/meal/wrap → timecard days
+wrapbook-cli import crewcall "Job Report.csv" [--stage] [--rate prep]                   # call/meal/wrap → timecard days
 wrapbook-cli import crewcall-mileage "Job Report.csv" --check --file log.pdf
 ```
 

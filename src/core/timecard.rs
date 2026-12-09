@@ -198,14 +198,50 @@ pub fn build_day(date: &str, start: Option<&str>, end: Option<&str>, meals: &[St
 }
 
 pub fn copy_day(day: &Value, to_date: &str) -> Result<Value> {
-    let out = json!({
+    let mut out = json!({
         "date": to_date,
         "fields": day["fields"].clone(),
         "summary": day.get("summary").cloned().unwrap_or_else(|| json!({})),
         "warnings": day.get("warnings").cloned().unwrap_or_else(|| json!([])),
     });
+    if let Some(r) = day.get("rate").filter(|r| !r.is_null()) {
+        out["rate"] = r.clone();
+    }
     if !is_iso_date(to_date) {
         bail!("ValueError", "Invalid isoformat string: {}", py_repr(to_date));
     }
     Ok(out)
+}
+
+/// Stage a rate matcher on a day (top-level `rate`, mirrored in `summary`).
+/// Whether it matches exactly one rate is only known against the live form, at save time.
+pub fn set_rate(day: &mut Value, rate: &str) -> Result<()> {
+    let rate = rate.trim();
+    if rate.is_empty() {
+        bail!("TimeError", "--rate must not be empty");
+    }
+    day["rate"] = json!(rate);
+    if !day["summary"].is_object() {
+        day["summary"] = json!({});
+    }
+    day["summary"]["rate"] = json!(rate);
+    Ok(())
+}
+
+/// Resolve a rate matcher against `(id, label)` options: an exact id wins, otherwise a
+/// case-insensitive substring of the label, which must match exactly one option.
+/// Mirrors the matcher in `JS_SET_RATES` (src/core/writes.rs); keep the two in step.
+pub fn match_rate<'a>(options: &'a [(String, String)], matcher: &str) -> Result<&'a (String, String)> {
+    let m = matcher.trim();
+    let list = || options.iter().map(|(i, l)| format!("{i} = {l}")).collect::<Vec<_>>().join("; ");
+    if let Some(o) = options.iter().find(|(i, _)| i == m) {
+        return Ok(o);
+    }
+    let lm = m.to_lowercase();
+    let hits: Vec<&(String, String)> = options.iter().filter(|(_, l)| !lm.is_empty() && l.to_lowercase().contains(&lm)).collect();
+    match hits.len() {
+        1 => Ok(hits[0]),
+        0 => bail!("WrapbookError", "No rate matches {}. Rates: {}", py_repr(matcher), list()),
+        _ => bail!("WrapbookError", "Rate {} is ambiguous. Rates: {}", py_repr(matcher), list()),
+    }
 }

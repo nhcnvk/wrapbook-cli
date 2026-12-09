@@ -93,12 +93,16 @@ pub fn commands() -> Vec<(&'static str, Command)> {
             .arg(Arg::new("start").long("start").required(true).help("Call/start time, e.g. 07:00, 7am, 7.5"))
             .arg(Arg::new("end").long("end").required(true).help("Wrap/end time, e.g. 19:30, 7:30pm"))
             .arg(Arg::new("meals").long("meal").action(ArgAction::Append)
-                .help("Meal break range, e.g. 13:00-13:30 (repeat for meal 2)"))),
+                .help("Meal break range, e.g. 13:00-13:30 (repeat for meal 2)"))
+            .arg(Arg::new("rate").long("rate").value_name("RATE")
+                .help("Rate for the day: exact rate id or part of its label (see `timecard rates`); must match one"))),
         ("timecard", Command::new("clear-day").about("Stage clearing all times on DATE.")
             .arg(Arg::new("date").value_name("DATE").required(true))),
         ("timecard", Command::new("copy-day").about("Stage TO_DATE with the same times as the staged FROM_DATE.")
             .arg(Arg::new("from_date").value_name("FROM_DATE").required(true))
             .arg(Arg::new("to_date").value_name("TO_DATE").required(true))),
+        ("timecard", Command::new("rates").about("List the rates you can pick per day on a draft timecard (for --rate).")
+            .arg(pos_i64("submission_id", false)).arg(project_opt())),
         ("timecard", Command::new("staged").about("Show staged (unsaved) day edits.")),
         ("timecard", Command::new("unstage").about("Drop one staged day, or all staged days.")
             .arg(Arg::new("date").value_name("DATE"))),
@@ -140,7 +144,9 @@ pub fn commands() -> Vec<(&'static str, Command)> {
             .arg(Arg::new("output").short('o').long("output").help("PDF path (default ./paystub-<id>.pdf)"))),
         ("import", Command::new("crewcall").about("Read a Crew Call job report CSV and preview (or stage) its days.")
             .arg(Arg::new("report_csv").value_name("REPORT_CSV").required(true).value_parser(exists_file))
-            .arg(Arg::new("stage").long("stage").action(ArgAction::SetTrue).help("Stage the days for `timecard save`"))),
+            .arg(Arg::new("stage").long("stage").action(ArgAction::SetTrue).help("Stage the days for `timecard save`"))
+            .arg(Arg::new("rate").long("rate").value_name("RATE")
+                .help("Rate for the day: exact rate id or part of its label (see `timecard rates`); must match one"))),
         ("export", Command::new("week").about("Export a timecard's days and allowances as CSV or JSON.")
             .arg(pos_i64("submission_id", false))
             .arg(project_opt())
@@ -183,6 +189,7 @@ pub fn dispatch(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option
         ("timecard", "set-day") => timecard_set_day(ctx, m),
         ("timecard", "clear-day") => timecard_clear_day(ctx, m),
         ("timecard", "copy-day") => timecard_copy_day(ctx, m),
+        ("timecard", "rates") => timecard_rates(ctx, m),
         ("timecard", "staged") => timecard_staged(ctx),
         ("timecard", "unstage") => timecard_unstage(ctx, m),
         ("timecard", "save") => timecard_save(ctx, m),
@@ -351,7 +358,10 @@ fn timecard_show(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
 fn timecard_set_day(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
     let date = arg_str(m, "date").unwrap().to_string();
     let meals = arg_many(m, "meals");
-    let day = tc_mod::build_day(&date, arg_str(m, "start"), arg_str(m, "end"), &meals, false)?;
+    let mut day = tc_mod::build_day(&date, arg_str(m, "start"), arg_str(m, "end"), &meals, false)?;
+    if let Some(r) = arg_str(m, "rate") {
+        tc_mod::set_rate(&mut day, r)?;
+    }
     ctx.session.stage(day.clone());
     ctx.emit(&day, |d| {
         let s = &d["summary"];
@@ -360,7 +370,8 @@ fn timecard_set_day(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
         } else {
             format!(" meals {}", arr(&s["meals"]).iter().map(pystr).collect::<Vec<_>>().join(", "))
         };
-        println!("Staged {date}: {}-{}{meals_txt} ({} h on the clock)", pystr(&s["start"]), pystr(&s["end"]), pystr(&s["hours_on_clock"]));
+        let rate_txt = s["rate"].as_str().map(|r| format!(" rate {}", py_repr(r))).unwrap_or_default();
+        println!("Staged {date}: {}-{}{meals_txt}{rate_txt} ({} h on the clock)", pystr(&s["start"]), pystr(&s["end"]), pystr(&s["hours_on_clock"]));
         for w in arr(&d["warnings"]) {
             println!("! {}", pystr(w));
         }
@@ -390,6 +401,32 @@ fn timecard_copy_day(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
     Ok(())
 }
 
+fn timecard_rates(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
+    let pid = ctx.project_arg(arg_i64(m, "project_id"))?;
+    let sid = ctx.timecard_arg(arg_i64(m, "submission_id"))?;
+    let form = projects::timecard_form(ctx.wb()?, pid, sid)?;
+    if form["editable"] != true {
+        return Err(wberr("Timecard is not a draft; rates are listed on drafts only"));
+    }
+    let first = &form["shifts"][0];
+    let rates: Vec<Value> = match first["rate_id_options"].as_array() {
+        Some(opts) => opts.iter().filter(|o| !pystr(&o[0]).is_empty())
+            .map(|o| json!({"id": o[0], "label": o[1]})).collect(),
+        None if !pystr(&first["rate_id"]).is_empty() => vec![json!({"id": first["rate_id"], "label": ""})],
+        None => vec![],
+    };
+    let data = json!({"submission_id": sid, "rates": rates});
+    ctx.emit(&data, |d| {
+        table(&["Id", "Label"], arr(&d["rates"]).iter().map(|r| vec![c(&r["id"]), c(&r["label"])]).collect());
+        if arr(&d["rates"]).len() > 1 {
+            println!("Pick one per day with `timecard set-day DATE ... --rate <id or part of label>`, e.g. --rate prep");
+        } else {
+            println!("Only one rate on this deal; --rate is optional.");
+        }
+    });
+    Ok(())
+}
+
 fn timecard_staged(ctx: &mut Ctx) -> Result<()> {
     let data = json!({"submission_id": ctx.session.get("submission_id"), "week_ending": ctx.session.get("week_ending"),
                       "staged": ctx.session.staged()});
@@ -399,7 +436,7 @@ fn timecard_staged(ctx: &mut Ctx) -> Result<()> {
             return;
         }
         table(
-            &["Date", "Start", "End", "Meals", "Clock h"],
+            &["Date", "Start", "End", "Meals", "Clock h", "Rate"],
             arr(&d["staged"]).iter()
                 .map(|x| {
                     let s = &x["summary"];
@@ -407,7 +444,8 @@ fn timecard_staged(ctx: &mut Ctx) -> Result<()> {
                          s.get("start").map(c).unwrap_or_else(|| "clear".into()),
                          s.get("end").map(c).unwrap_or_default(),
                          arr(&s["meals"]).iter().map(pystr).collect::<Vec<_>>().join(", "),
-                         s.get("hours_on_clock").map(c).unwrap_or_default()]
+                         s.get("hours_on_clock").map(c).unwrap_or_default(),
+                         x.get("rate").map(c).unwrap_or_default()]
                 })
                 .collect(),
         );
@@ -434,7 +472,13 @@ fn timecard_save(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
     if apply {
         ctx.require_writes("Saving the timecard", false)?;
     }
-    let payload: Vec<Value> = days.iter().map(|d| json!({"date": d["date"], "fields": d["fields"]})).collect();
+    let payload: Vec<Value> = days.iter().map(|d| {
+        let mut p = json!({"date": d["date"], "fields": d["fields"]});
+        if let Some(r) = d.get("rate").filter(|r| !r.is_null()) {
+            p["rate"] = r.clone();
+        }
+        p
+    }).collect();
     let mut res = writes::fill_timecard(ctx.wb()?, pid, sid, &json!(payload), apply)?;
     if res["applied"] == true {
         let after = projects::timecard(ctx.wb()?, pid, sid)?;
@@ -455,6 +499,9 @@ fn timecard_save(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
                 if k.contains("detail_attributes") || k.ends_with("[date]") || k.ends_with("[_dirty]") {
                     println!("  {k} = {}", py_repr_value(&kv[1]));
                 }
+            }
+            for rt in arr(&r["rates"]) {
+                println!("  rate {}: {} ({})", pystr(&rt["date"]), pystr(&rt["rate_id"]), pystr(&rt["label"]));
             }
             for w in arr(&r["warnings"]) {
                 println!("! {}", w.as_str().unwrap_or(""));
@@ -662,7 +709,12 @@ fn import_crewcall(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
     let text = String::from_utf8(bytes).map_err(|e| err!("UnicodeDecodeError", "{e}"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).replace("\r\n", "\n").replace('\r', "\n");
     let report = importers::parse_crewcall_report(&text)?;
-    let (days, notes) = importers::crewcall_to_days(&report)?;
+    let (mut days, notes) = importers::crewcall_to_days(&report)?;
+    if let Some(r) = arg_str(m, "rate") {
+        for d in days.iter_mut() {
+            tc_mod::set_rate(d, r)?;
+        }
+    }
     let week = ctx.session.get("week_start").clone();
     if stage {
         for d in &days {
