@@ -270,7 +270,11 @@ pub fn confirm_personal_details(wb: &mut Wrapbook, wid: i64, apply: bool) -> Res
         return Err(err!("WrapbookError", "{msg}"));
     }
     if apply {
-        tab.act_and_wait_navigation(JS_CLICK_LAST_SUBMIT, json!(form), Duration::from_secs(60))?;
+        // Wait for the form's own response (Turbo may re-render in place, e.g. on a validation error);
+        // field errors are read from the page below.
+        let action = format!("{}personal-details", base(wid));
+        let status = tab.act_and_wait_save(JS_CLICK_LAST_SUBMIT, json!(form), &action, Duration::from_secs(60))?;
+        result.insert("response_status".into(), json!(status));
         let url = tab.url()?;
         let errs = tab.eval_expr(
             "[...document.querySelectorAll('.form-input__error, [role=alert], .flash--error')]\

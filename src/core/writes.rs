@@ -139,6 +139,44 @@ fn put(v: &mut Value, k: &str, x: Value) {
     }
 }
 
+/// Visible validation messages after a rejected save.
+const JS_FORM_ERRORS: &str = "() => [...new Set([...document.querySelectorAll(\
+    '.form-input__error, .form-input--error .form-input__hint, [role=alert], .flash--error, .inline-banner--error .inline-banner__title')]\
+    .map(e => e.innerText.trim()).filter(Boolean))].slice(0, 10)";
+
+/// The error for a save whose request went out but whose answer never came. Never retried.
+pub const SAVE_NO_ANSWER: &str = "Save was clicked but Wrapbook did not answer in time. Check Wrapbook \
+                                  before trying again, or it may be saved twice.";
+
+/// Turn a save's HTTP status into Ok (2xx/3xx) or an error. 4xx carries Wrapbook's own validation
+/// messages read from the page (Turbo re-renders the form on a 422).
+pub fn check_save_status(tab: &mut Tab<'_>, status: u16, what: &str) -> Result<()> {
+    if status < 400 {
+        return Ok(());
+    }
+    let errs = tab.eval(JS_FORM_ERRORS, Value::Null)?;
+    let errs: Vec<String> = errs.as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    if errs.is_empty() {
+        bail!("WrapbookError", "Wrapbook rejected {what} (HTTP {status}); nothing was saved");
+    }
+    bail!("WrapbookError", "Wrapbook rejected {what} (HTTP {status}): {}", errs.join("; "));
+}
+
+/// Click `selector` (first or last match) and wait for the save request to `action` to be answered
+/// (not for a navigation: Turbo updates the page in place). Never retried once clicked.
+fn click_and_save(tab: &mut Tab<'_>, selector: &str, last: bool, action: &str, what: &str, timeout: Duration) -> Result<u16> {
+    if tab.count(selector)? == 0 {
+        bail!("WrapbookError", "Element not found on the page: {selector}");
+    }
+    let status = match tab.act_and_wait_save(JS_CLICK, json!([selector, last]), action, timeout) {
+        Ok(s) => s,
+        Err(e) if e.message.contains("TimeoutError") => bail!("WrapbookError", "{SAVE_NO_ANSWER}"),
+        Err(e) => return Err(e),
+    };
+    check_save_status(tab, status, what)?;
+    Ok(status)
+}
+
 /// Click `selector` (first or last match) and wait for the resulting navigation.
 fn click_and_navigate(tab: &mut Tab<'_>, selector: &str, last: bool, timeout: Duration) -> Result<()> {
     if tab.count(selector)? == 0 {
@@ -174,8 +212,10 @@ pub fn fill_timecard(wb: &mut Wrapbook, project_id: i64, submission_id: i64, day
     }
     put(&mut result, "applied", json!(false));
     if apply {
-        click_and_navigate(&mut tab, r#"[data-tracking-id="timecard.worker-save"]"#, false, Duration::from_secs(60))?;
+        let action = result["form_action"].as_str().unwrap_or("").to_string();
+        let status = click_and_save(&mut tab, r#"[data-tracking-id="timecard.worker-save"]"#, false, &action, "the timecard", Duration::from_secs(60))?;
         put(&mut result, "applied", json!(true));
+        put(&mut result, "response_status", json!(status));
         let url = tab.url()?;
         put(&mut result, "after_url", json!(url));
         let flash = tab.eval(JS_FLASH, Value::Null)?;
@@ -208,8 +248,10 @@ pub fn add_kit_rental(wb: &mut Wrapbook, project_id: i64, submission_id: i64, we
     let date_value = tab.input_value(&date_sel)?;
     let mut result = json!({"form_data": fd, "date_value": date_value, "applied": false});
     if apply {
-        click_and_navigate(&mut tab, &format!(r#"{form} button[type=submit][name="payables_submission_id"]"#), false, Duration::from_secs(120))?;
+        let action = format!("/u/projects/{project_id}/kit-rentals");
+        let status = click_and_save(&mut tab, &format!(r#"{form} button[type=submit][name="payables_submission_id"]"#), false, &action, "the kit/box fee", Duration::from_secs(120))?;
         put(&mut result, "applied", json!(true));
+        put(&mut result, "response_status", json!(status));
         let url = tab.url()?;
         put(&mut result, "after_url", json!(url));
     }
@@ -267,8 +309,10 @@ pub fn create_timecard(wb: &mut Wrapbook, project_id: i64, start_date: &str, app
     tab.select_option(sel, start_date)?;
     let mut result = json!({"start_date": start_date, "options": options, "applied": false});
     if apply {
-        click_and_navigate(&mut tab, r#"form[action$="/submissions"] button[type=submit]"#, true, Duration::from_secs(60))?;
+        let action = format!("/u/projects/{project_id}/submissions");
+        let status = click_and_save(&mut tab, r#"form[action$="/submissions"] button[type=submit]"#, true, &action, "the new timecard", Duration::from_secs(60))?;
         put(&mut result, "applied", json!(true));
+        put(&mut result, "response_status", json!(status));
         let url = tab.url()?;
         put(&mut result, "after_url", json!(url));
     }

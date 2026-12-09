@@ -46,6 +46,33 @@ fn chars_prefix(s: &str, n: usize) -> String {
 
 // ── helpers ──────────────────────────────────────────────────────────────
 
+fn csv_field(v: &str) -> String {
+    if v.contains([',', '"', '\n']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() }
+}
+
+/// Trimmed mileage log for the allowance attachment: `Date,Day,From,To,Miles` plus a total row.
+/// Takes [`crewcall_mileage`] days; no pay or rate information.
+pub fn mileage_log_csv(days: &[Value]) -> String {
+    let mut out = String::from("Date,Day,From,To,Miles\n");
+    let mut total = 0.0;
+    for d in days {
+        let (date, label) = (pystr(g(d, "date")), pystr(g(d, "label")));
+        let legs = g(d, "legs").as_array().map(Vec::as_slice).unwrap_or_default();
+        for l in legs {
+            let m = pystr(g(l, "miles")).trim().parse::<f64>().unwrap_or(0.0);
+            out.push_str(&format!("{},{},{},{},{}\n", csv_field(&date), csv_field(&label), csv_field(&pystr(g(l, "from"))),
+                                  csv_field(&pystr(g(l, "to"))), fmt_g(m)));
+        }
+        let miles = g(d, "miles").as_f64().unwrap_or(0.0);
+        if legs.is_empty() {
+            out.push_str(&format!("{},{},,,{}\n", csv_field(&date), csv_field(&label), fmt_g(miles)));
+        }
+        total += miles;
+    }
+    out.push_str(&format!("Total,,,,{}\n", fmt_g(crate::html::round2(total))));
+    out
+}
+
 /// Week start of a draft timecard, checking the kind is enabled on it.
 fn draft_context(wbk: &mut Wrapbook, pid: i64, sid: i64, kind: Option<&str>) -> Result<String> {
     let form = projects::timecard_form(wbk, pid, sid)?;
@@ -278,12 +305,14 @@ pub fn commands() -> Vec<(&'static str, Command)> {
         (
             "import",
             Command::new("crewcall-mileage")
-                .about("Turn Crew Call CHARGEABLE MILEAGE into mileage allowances (preview / dry runs only).")
+                .about("Turn Crew Call CHARGEABLE MILEAGE into mileage allowances (preview, --check dry runs, or --apply).")
                 .arg(Arg::new("report_csv").value_name("REPORT_CSV").required(true))
                 .arg(Arg::new("check").long("check").action(ArgAction::SetTrue)
                     .help("Dry-run each in-week day through Wrapbook's mileage form"))
+                .arg(Arg::new("apply").long("apply").action(ArgAction::SetTrue)
+                    .help("Add one mileage allowance per in-week day (dry-runs every day first)"))
                 .arg(Arg::new("files").long("file").action(ArgAction::Append).value_name("PATH")
-                    .help("Mileage log to attach in the dry run (repeatable)"))
+                    .help("Mileage log to attach instead of the generated one (repeatable)"))
                 .arg(project_arg())
                 .arg(timecard_opt()),
         ),
@@ -500,60 +529,107 @@ fn allowance_form(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
 fn import_crewcall_mileage(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
     let report = arg_str(m, "report_csv").unwrap_or("");
     check_file("'REPORT_CSV'", report)?;
-    let files = arg_many(m, "files");
-    for f in &files {
+    let user_files = arg_many(m, "files");
+    for f in &user_files {
         check_file("--file", f)?;
     }
     let raw = std::fs::read(report)?;
     let text = String::from_utf8(raw).map_err(|e| WbError::new("UnicodeDecodeError", e.to_string()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).replace("\r\n", "\n").replace('\r', "\n");
-    let days = crewcall_mileage(&text)?;
+    let mut days = crewcall_mileage(&text)?;
+    let apply = ctx.apply(arg_flag(m, "apply"));
+    if apply {
+        ctx.require_writes("Adding mileage allowances", false)?;
+    }
+    let live = apply || arg_flag(m, "check");
+    let mut data = Map::new();
+    data.insert("checked".into(), json!([]));
+    data.insert("skipped".into(), json!([]));
+    data.insert("applied".into(), json!([]));
+    let mut ctx_week: Option<(i64, i64, String)> = None;
+    let mut skipped = Vec::new();
+    if live {
+        let pid = ctx.project_arg(arg_i64(m, "project_id"))?;
+        let sid = ctx.timecard_arg(arg_i64(m, "submission_id"))?;
+        let week_start = draft_context(ctx.wb()?, pid, sid, Some("mileage"))?;
+        let ws = ax::iso_date(&week_start)?;
+        let mut keep = Vec::new();
+        for d in days {
+            let date = g(&d, "date").as_str().unwrap_or("").to_string();
+            let diff = ax::iso_date(&date)?.signed_duration_since(ws).num_days();
+            if (0..=6).contains(&diff) {
+                keep.push(d);
+            } else {
+                skipped.push(json!({"date": date, "reason": format!("outside week starting {week_start}")}));
+            }
+        }
+        days = keep;
+        data.insert("week_start".into(), json!(week_start));
+        ctx_week = Some((pid, sid, week_start));
+    }
+    // The generated log (in-week days only) is attached unless --file overrides it.
+    let mut log_dir: Option<std::path::PathBuf> = None;
+    let mut files = user_files.clone();
+    if live && files.is_empty() && !days.is_empty() {
+        let dir = std::env::temp_dir().join(format!("wrapbook-cli-mileage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let log = dir.join("mileage-log.csv");
+        let csv = mileage_log_csv(&days);
+        std::fs::write(&log, &csv)?;
+        data.insert("generated_log".into(), json!(csv));
+        files = vec![log.to_string_lossy().to_string()];
+        log_dir = Some(dir);
+    }
     let mut entries: Vec<Value> = Vec::new();
     for d in &days {
         let mut e = ax::build_allowance(
             "mileage",
             g(d, "date").as_str().unwrap_or(""),
-            &BuildOpts {
-                miles: g(d, "miles").as_f64(),
-                files: &files,
-                allow_missing_files: true,
-                ..Default::default()
-            },
+            &BuildOpts { miles: g(d, "miles").as_f64(), files: &files, allow_missing_files: true, ..Default::default() },
         )?;
         e["source"] = d.clone();
         entries.push(e);
     }
-    let mut data = Map::new();
     data.insert("entries".into(), Value::Array(entries.clone()));
-    data.insert("checked".into(), json!([]));
-    data.insert("skipped".into(), json!([]));
-    if arg_flag(m, "check") {
-        let pid = ctx.project_arg(arg_i64(m, "project_id"))?;
-        let sid = ctx.timecard_arg(arg_i64(m, "submission_id"))?;
+    let run = (|| -> Result<()> {
+        let Some((pid, sid, week_start)) = ctx_week.clone() else { return Ok(()) };
         let wbk = ctx.wb()?;
-        let week_start = draft_context(wbk, pid, sid, Some("mileage"))?;
-        let ws = ax::iso_date(&week_start)?;
-        let (mut checked, mut skipped) = (Vec::new(), Vec::new());
+        // Dry run every day first, so a bad day stops the batch before anything is saved.
+        let mut checked = Vec::new();
         for e in &entries {
-            let date = g(e, "date").as_str().unwrap_or("");
-            let diff = ax::iso_date(date)?.signed_duration_since(ws).num_days();
-            if (0..=6).contains(&diff) {
-                let r = ax::fill_allowance(wbk, pid, sid, &week_start, "mileage", e, None, false)?;
-                checked.push(json!({"date": date, "miles": g(e, "miles"), "wrapbook_total": g(&r, "mileage_amount"),
-                                    "wrapbook_rate": g(&r, "mileage_rate"), "form_data": g(&r, "form_data")}));
-            } else {
-                skipped.push(json!({"date": date, "reason": format!("outside week starting {week_start}")}));
-            }
+            let r = ax::fill_allowance(wbk, pid, sid, &week_start, "mileage", e, None, false)?;
+            checked.push(json!({"date": g(e, "date"), "miles": g(e, "miles"), "wrapbook_total": g(&r, "mileage_amount"),
+                                "wrapbook_rate": g(&r, "mileage_rate"), "form_data": g(&r, "form_data")}));
         }
         data.insert("checked".into(), Value::Array(checked));
-        data.insert("skipped".into(), Value::Array(skipped));
-        data.insert("week_start".into(), json!(week_start));
+        if apply {
+            let mut done = Vec::new();
+            for e in &entries {
+                match ax::fill_allowance(wbk, pid, sid, &week_start, "mileage", e, None, true) {
+                    Ok(r) => done.push(json!({"date": g(e, "date"), "miles": g(e, "miles"), "wrapbook_total": g(&r, "mileage_amount")})),
+                    Err(err) => {
+                        let saved: Vec<String> = done.iter().map(|d| pystr(g(d, "date"))).collect();
+                        return Err(wb(format!(
+                            "Saved {} of {} mileage allowance(s) [{}]; stopped at {}: {}",
+                            done.len(), entries.len(), saved.join(", "), pystr(g(e, "date")), err.message
+                        )));
+                    }
+                }
+            }
+            data.insert("applied".into(), Value::Array(done));
+        }
+        Ok(())
+    })();
+    if let Some(dir) = log_dir {
+        let _ = std::fs::remove_dir_all(dir);
     }
+    run?;
+    data.insert("skipped".into(), Value::Array(skipped));
     let data = Value::Object(data);
     ctx.emit(&data, |r| {
         let entries = g(r, "entries").as_array().map(Vec::as_slice).unwrap_or_default();
         if entries.is_empty() {
-            println!("No chargeable mileage in this report.");
+            println!("No chargeable mileage in this report{}.", if live { " for this week" } else { "" });
         }
         let rows = entries
             .iter()
@@ -583,13 +659,19 @@ fn import_crewcall_mileage(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
                 pystr(g(c, "wrapbook_rate"))
             );
         }
+        for a in g(r, "applied").as_array().map(Vec::as_slice).unwrap_or_default() {
+            println!("Saved {} mi on {} (Wrapbook total {}).", fmt_g(g(a, "miles").as_f64().unwrap_or(0.0)),
+                     pystr(g(a, "date")), money_v(g(a, "wrapbook_total")));
+        }
         for s in g(r, "skipped").as_array().map(Vec::as_slice).unwrap_or_default() {
             println!("Skipped {}: {}.", pystr(g(s, "date")), pystr(g(s, "reason")));
         }
-        if entries.iter().any(|e| truthy(g(e, "warnings"))) {
-            println!("- Wrapbook requires a mileage log; pass --file when adding.");
+        if !apply {
+            if !live && entries.iter().any(|e| truthy(g(e, "warnings"))) {
+                println!("- Wrapbook requires a mileage log; --check/--apply attach a generated one (or pass --file).");
+            }
+            println!("Add --apply to add these as mileage allowances (a trimmed log CSV is attached).");
         }
-        println!("Add each with `allowance add --kind mileage --date D --miles M --file LOG --apply`.");
     });
     Ok(())
 }

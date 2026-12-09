@@ -48,20 +48,20 @@ impl Ctx {
         flag && !self.dry_run
     }
 
-    /// Refuse real writes until enabled. Saves need writes_verified; anything that sends something to
+    /// Refuse real writes until enabled. Saves need writes_verified (in this session or the default session file, read only); anything that sends something to
     /// the production (timecard submit, agent requests) also needs submit_verified.
     pub fn require_writes(&self, what: &str, submit: bool) -> Result<()> {
         if std::env::var("WRAPBOOK_ALLOW_UNVERIFIED").as_deref() == Ok("1") {
             return Ok(());
         }
-        if !self.session.config_true("writes_verified") {
+        if !self.session.config_true("writes_verified") && !self.session.default_config_true("writes_verified") {
             return Err(WbError::usage(format!(
                 "{what} would write to Wrapbook, but the write path has not been verified on a real week yet. \
                  Re-run without --apply to see the exact form data. Once one real save has been checked in \
                  Wrapbook, run `config set writes_verified true` (or set WRAPBOOK_ALLOW_UNVERIFIED=1 for one run)."
             )));
         }
-        if submit && !self.session.config_true("submit_verified") {
+        if submit && !self.session.config_true("submit_verified") && !self.session.default_config_true("submit_verified") {
             return Err(WbError::usage(format!(
                 "{what} sends it to the production, and that step hasn't been checked on a real timecard yet. \
                  Run it without --confirm/--apply to see what would be clicked, then \

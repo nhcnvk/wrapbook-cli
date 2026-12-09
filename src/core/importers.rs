@@ -277,3 +277,108 @@ pub fn crewcall_to_days(report: &Value) -> Result<(Vec<Value>, Vec<String>)> {
     }
     Ok((out, notes))
 }
+
+// ── Crew Call Xero invoice export ────────────────────────────────────────
+
+/// Crew Call's Xero invoice CSV -> {"invoice": {...}, "days": [...], "kit": [...], "mileage": [...], "notes": [...]}.
+///
+/// One row per invoice line; descriptions span several lines. Day lines (`... (Normal 1.0x)`) carry
+/// the call/wrap span and the lunch deduction; overtime lines (`... (Overtime 1.5x)`) extend the wrap.
+/// The export has no dates for days and no meal start/end, so this is preview material only. Pay
+/// amounts of day lines are deliberately left out.
+pub fn parse_crewcall_xero(text: &str) -> Result<Value> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    let rows = read_csv(&text);
+    let Some(header) = rows.iter().find(|r| r.iter().any(|c| c.trim_start_matches('*') == "InvoiceNumber")) else {
+        bail!("ValueError", "Not a Crew Call Xero invoice export (no InvoiceNumber column)");
+    };
+    let col = |name: &str| header.iter().position(|c| c.trim().trim_start_matches('*') == name);
+    let (Some(c_item), Some(c_desc)) = (col("InventoryItemCode"), col("Description")) else {
+        bail!("ValueError", "Xero export needs InventoryItemCode and Description columns");
+    };
+    let (c_qty, c_amt) = (col("Quantity"), col("UnitAmount"));
+    let (c_num, c_ref, c_date) = (col("InvoiceNumber"), col("Reference"), col("InvoiceDate"));
+    let hi = rows.iter().position(|r| std::ptr::eq(r, header)).unwrap_or(0);
+    let cell = |r: &Vec<String>, c: Option<usize>| c.and_then(|i| r.get(i)).map(|s| s.trim().to_string()).unwrap_or_default();
+    let time_re = re!(r"(?i)(\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(\d{1,2}:\d{2}\s*[AP]M)(?:\s*\(\s*-\s*(\d+)\s*m\s*Lunch\s*\))?");
+    let norm = |s: &str| re!(r"\s+").replace_all(s.trim(), " ").to_string();
+
+    let mut invoice = Map::new();
+    let mut days: Vec<Map<String, Value>> = vec![];
+    let mut kit: Vec<Value> = vec![];
+    let mut mileage: Vec<Value> = vec![];
+    let mut notes: Vec<String> = vec![];
+    let mut overtime: Vec<(String, String, String, String)> = vec![]; // label, mult, start, end
+    for r in rows.iter().skip(hi + 1) {
+        let item = cell(r, Some(c_item));
+        let desc = r.get(c_desc).cloned().unwrap_or_default();
+        if item.is_empty() && desc.trim().is_empty() {
+            continue;
+        }
+        if invoice.is_empty() {
+            invoice.insert("number".into(), json!(cell(r, c_num)));
+            invoice.insert("reference".into(), json!(cell(r, c_ref)));
+            invoice.insert("date".into(), json!(cell(r, c_date)));
+        }
+        let lines: Vec<String> = desc.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let qty = cell(r, c_qty).parse::<f64>().ok();
+        let amt = cell(r, c_amt).parse::<f64>().ok();
+        let first = lines.first().cloned().unwrap_or_default();
+        let dates: Vec<String> = if first.starts_with("Dates:") {
+            re!(r"\d{1,2}/\d{1,2}/\d{2,4}").find_iter(&first).filter_map(|m| iso(m.as_str()).ok()).collect()
+        } else {
+            vec![]
+        };
+        if item.to_lowercase().starts_with("mileage") {
+            let rate = re!(r"\$(\d+(?:\.\d+)?)\s*/\s*mi").captures(&item).and_then(|m| m[1].parse::<f64>().ok());
+            for l in lines.iter().skip(if first.starts_with("Dates:") { 1 } else { 0 }) {
+                let Some((label, rest)) = l.split_once(':') else { continue };
+                let legs: Vec<f64> = re!(r"(\d+(?:\.\d+)?)\s*mi").captures_iter(rest.split('=').next().unwrap_or(""))
+                    .filter_map(|m| m[1].parse().ok()).collect();
+                let total = rest.split('=').nth(1).and_then(|t| re!(r"(\d+(?:\.\d+)?)").captures(t)).and_then(|m| m[1].parse::<f64>().ok())
+                    .or_else(|| if legs.is_empty() { None } else { Some(legs.iter().sum()) });
+                mileage.push(json!({"label": norm(label), "dates": dates, "legs_miles": legs, "miles": total, "rate_per_mile": rate}));
+            }
+            if lines.len() <= usize::from(first.starts_with("Dates:")) {
+                mileage.push(json!({"label": null, "dates": dates, "legs_miles": [], "miles": qty, "rate_per_mile": rate}));
+            }
+        } else if first.starts_with("Dates:") {
+            kit.push(json!({"item": item, "dates": dates, "units": qty, "unit_amount": amt}));
+        } else if item.contains("(Overtime") {
+            let mult = re!(r"(\d+(?:\.\d+)?)\s*x").captures(&item).map(|m| m[1].to_string()).unwrap_or_default();
+            match lines.get(1).and_then(|l| time_re.captures(l)) {
+                Some(t) => overtime.push((norm(&first).to_lowercase(), mult, norm(&t[1]), norm(&t[2]))),
+                None => notes.push(format!("Overtime line for {} has no time span; skipped.", norm(&first))),
+            }
+        } else if item.contains("(Normal") {
+            let Some(t) = lines.get(1).and_then(|l| time_re.captures(l)) else {
+                notes.push(format!("{} has no time span; skipped.", norm(&first)));
+                continue;
+            };
+            let role = item.split('(').next().unwrap_or("").trim().to_string();
+            let mut d = Map::new();
+            d.insert("label".into(), json!(norm(&first)));
+            d.insert("role".into(), json!(role));
+            d.insert("date".into(), Value::Null);
+            d.insert("call".into(), json!(norm(&t[1])));
+            d.insert("wrap".into(), json!(norm(&t[2])));
+            d.insert("normal_wrap".into(), json!(norm(&t[2])));
+            d.insert("lunch_minutes".into(), t.get(3).and_then(|m| m.as_str().parse::<i64>().ok()).map(|m| json!(m)).unwrap_or(Value::Null));
+            d.insert("minimum_day".into(), json!(lines.iter().skip(2).find(|l| l.starts_with('*')).map(|l| l.trim_matches('*').trim().to_string())));
+            d.insert("overtime".into(), json!([]));
+            days.push(d);
+        } else {
+            notes.push(format!("Unrecognised line item '{item}'; ignored."));
+        }
+    }
+    for (label, mult, start, end) in overtime {
+        match days.iter_mut().find(|d| d["label"].as_str().map(|l| l.to_lowercase()) == Some(label.clone())) {
+            Some(d) => {
+                d["overtime"].as_array_mut().unwrap().push(json!({"multiplier": mult, "start": start, "end": end}));
+                d.insert("wrap".into(), json!(end));
+            }
+            None => notes.push(format!("Overtime line '{label}' matches no day line; ignored.")),
+        }
+    }
+    Ok(json!({"invoice": invoice, "days": days, "kit": kit, "mileage": mileage, "notes": notes}))
+}

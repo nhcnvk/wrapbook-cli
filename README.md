@@ -134,8 +134,12 @@ On a contractor deal ("Invoice based payment"), the weekly submission *is* your 
 **Crew Call import**
 ```bash
 wrapbook-cli import crewcall "Job Report.csv" [--stage] [--rate prep]                   # call/meal/wrap → timecard days
-wrapbook-cli import crewcall-mileage "Job Report.csv" --check --file log.pdf
+wrapbook-cli import crewcall-mileage "Job Report.csv"                                   # preview the chargeable mileage
+wrapbook-cli import crewcall-mileage "Job Report.csv" --check                           # dry-run each in-week day through Wrapbook's mileage form
+wrapbook-cli import crewcall-mileage "Job Report.csv" --apply [--file log.pdf]          # add one mileage allowance per in-week day
+wrapbook-cli import crewcall-xero "Invoice.csv"                                          # preview days, lunch, overtime, mileage and kit from the Xero invoice export
 ```
+`crewcall-mileage --check` and `--apply` skip days outside the timecard's week and attach a generated, trimmed mileage log (`Date,Day,From,To,Miles` and a total row; no pay or rate info) written to a temp dir and removed afterwards. `--file` replaces it. `--apply` dry-runs every day first, needs `writes_verified`, and stops at the first failure, reporting which days were already saved. `crewcall-xero` is preview-only: the Xero export has no day dates and no meal start/end, so import the job report (`import crewcall --stage`) to stage the days. `--json` gives the structured data.
 
 Run `wrapbook-cli` with no arguments to start an interactive REPL.
 
@@ -146,6 +150,8 @@ Run `wrapbook-cli` with no arguments to start an interactive REPL.
   1. Stage the days, then run `timecard save` and read the dry run.
   2. Run `WRAPBOOK_ALLOW_UNVERIFIED=1 wrapbook-cli timecard save --apply`, then check it in Wrapbook.
   3. Run `wrapbook-cli config set writes_verified true`.
+- When `WRAPBOOK_CLI_SESSION` points at another file, the gates also honour `writes_verified` and `submit_verified` from the default session file (read only; the CLI never writes those flags itself).
+- Saves wait for Wrapbook's answer to the form request, not for a page navigation (Wrapbook updates the page in place). A 2xx/3xx is success; a 4xx (validation) is reported with the form's error text; a real timeout says the save may or may not have gone through, and nothing is retried after the click.
 - **Submitting has its own switch.** `timecard submit --confirm` and `agent request --apply` send something to the production, so they also need `config set submit_verified true`. Turn it on after you've watched one submit dry run (`timecard submit` without `--confirm`) on a filled draft.
 - Profile, bank, tax-withholding and notification settings are read-only. SSN and bank numbers are masked to the last 4 digits.
 

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use wrapbook_cli::commands::allowances::crewcall_mileage;
+use wrapbook_cli::commands::allowances::{crewcall_mileage, mileage_log_csv};
 use wrapbook_cli::core::allowances::{self as ax, BuildOpts};
 
 const REQ: &str = r#"<span class="form-input__required"><span class="visually-hidden">This field is required</span></span>"#;
@@ -414,6 +414,24 @@ fn crewcall_mileage_report() {
     assert_eq!(d["rate_per_mile"], json!(0.70));
     let froms: Vec<&str> = d["legs"].as_array().unwrap().iter().map(|l| l["from"].as_str().unwrap()).collect();
     assert_eq!(froms, ["Home", "Stage"]);
+}
+
+#[test]
+fn mileage_log_is_trimmed() {
+    let days = crewcall_mileage(MILEAGE_CSV).unwrap();
+    let csv = mileage_log_csv(&days);
+    assert_eq!(csv, "Date,Day,From,To,Miles\n2026-11-16,Shoot Day 01,Home,Stage,6.5\n2026-11-16,Shoot Day 01,Stage,Home,6.6\nTotal,,,,13.1\n");
+    assert!(!csv.contains("0.70") && !csv.contains("4.55"));
+}
+
+#[test]
+fn mileage_apply_is_gated() {
+    let d = tmpdir("mileage-gate");
+    let f = d.join("report.csv");
+    std::fs::write(&f, MILEAGE_CSV).unwrap();
+    let out = run(&d, &["import", "crewcall-mileage", f.to_str().unwrap(), "--apply"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not been verified"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 // ── CLI (no browser) ─────────────────────────────────────────────────────

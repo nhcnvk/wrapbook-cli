@@ -192,6 +192,12 @@ fn is_sort_label(s: &str) -> bool {
     ["Date", "Type", "Units", "Status", "Payment", "Total amount"].contains(&s) || s.ends_with("(ascending)")
 }
 
+/// A day's gross from its summary slot. Drafts show the recognized hours there ("10"), not money,
+/// so text without a `$` is no gross.
+fn day_gross(text: &str) -> Option<f64> {
+    if text.contains('$') { money(Some(text)) } else { None }
+}
+
 /// Timecard read view.
 pub fn parse_timecard(html: &str) -> Value {
     let doc = h::soup(html);
@@ -227,7 +233,7 @@ pub fn parse_timecard(html: &str) -> Value {
         days.push(json!({
             "shift_id": iv(shift_id),
             "day": h::txt_opt(h::select_one(blk, ".timecard-summary__title")),
-            "gross": fv(money(Some(&h::txt_opt(h::select_one(blk, ".timecard-summary__gross-wages-amt"))))),
+            "gross": fv(day_gross(&h::txt_opt(h::select_one(blk, ".timecard-summary__gross-wages-amt")))),
             "times": times,
             "items": items,
         }));

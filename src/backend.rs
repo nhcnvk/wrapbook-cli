@@ -578,6 +578,7 @@ impl Tab<'_> {
 
     /// Run `(func)(arg)`, then wait for the HTTP response to a `method` request whose URL ends with
     /// `url_suffix` (query ignored), returning its status. A redirect counts as the response.
+    /// `method` may list alternatives joined with `|` (e.g. `POST|PATCH`).
     /// Like Playwright's `with page.expect_response(...)`.
     pub fn act_and_wait_response(&mut self, func: &str, arg: Value, method: &str, url_suffix: &str, timeout: Duration) -> Result<u16> {
         let sid = self.target.sid.clone();
@@ -598,7 +599,7 @@ impl Tab<'_> {
                             let r = &e["params"]["request"];
                             let u = r["url"].as_str().unwrap_or("");
                             let u = u.split('?').next().unwrap_or(u);
-                            r["method"].as_str() == Some(method) && u.ends_with(url_suffix)
+                            r["method"].as_str().is_some_and(|m| method.split('|').any(|x| x == m)) && u.ends_with(url_suffix)
                         }
                         (Some("Network.requestWillBeSent"), Some(id)) => {
                             e["params"]["requestId"].as_str() == Some(id) && e["params"].get("redirectResponse").is_some()
@@ -625,6 +626,17 @@ impl Tab<'_> {
              Check Wrapbook before retrying, or it may be sent twice.",
             timeout.as_secs()
         )))
+    }
+
+    /// For a form save: [`act_and_wait_response`](Self::act_and_wait_response) on `action`, accepting
+    /// whichever of POST/PATCH/PUT the browser sends (Rails' `_method=patch` goes out as POST), then
+    /// network idle so Turbo has rendered the result. Returns the HTTP status (a redirect's own status
+    /// counts); the caller decides what 4xx means. Never retries.
+    pub fn act_and_wait_save(&mut self, func: &str, arg: Value, action: &str, timeout: Duration) -> Result<u16> {
+        let status = self.act_and_wait_response(func, arg, "POST|PATCH|PUT", action, timeout)?;
+        self.wait_network_idle(Duration::from_secs(15))?;
+        self.sleep(Duration::from_millis(300))?;
+        Ok(status)
     }
 
     /// FormData of the first form matching `form_selector`, without authenticity_token; files shown

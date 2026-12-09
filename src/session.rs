@@ -134,6 +134,20 @@ impl Session {
         self.get_config(key).as_bool().unwrap_or(false)
     }
 
+    /// A config flag from the default session file (`$WRAPBOOK_CLI_HOME` or `~/.config/wrapbook-cli`),
+    /// read only. Lets a throwaway `WRAPBOOK_CLI_SESSION` honour the write gates of the real one.
+    pub fn default_config_true(&self, key: &str) -> bool {
+        let path = state_dir().join("session.json");
+        if path == self.path {
+            return false; // already covered by config_true
+        }
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["config"][key].as_bool())
+            .unwrap_or(false)
+    }
+
     pub fn set_config(&mut self, key: &str, value: Value) {
         let c = self.data.entry("config").or_insert_with(|| json!({}));
         if !c.is_object() {

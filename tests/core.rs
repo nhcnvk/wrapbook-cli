@@ -339,6 +339,22 @@ fn parse_timecard() {
 }
 
 #[test]
+fn parse_timecard_draft_day_gross_is_null_without_dollar() {
+    let html = r####"<main><a href="/u/projects/111/submissions/502">Nov 21, 2026 Draft</a>
+<div class="timecard-summary" id="versioned_breakdown_payable_shift_901">
+ <h3 class="timecard-summary__title">Mon, Nov 16</h3>
+ <p class="timecard-summary__gross-wages"><span class="timecard-summary__gross-wages-amt">10</span></p>
+</div>
+<div class="timecard-summary" id="versioned_breakdown_payable_shift_902">
+ <h3 class="timecard-summary__title">Tue, Nov 17</h3>
+ <p class="timecard-summary__gross-wages"><span class="timecard-summary__gross-wages-amt">$250.00</span></p>
+</div></main>"####;
+    let t = parse::parse_timecard(html);
+    assert!(t["days"][0]["gross"].is_null());
+    assert_eq!(t["days"][1]["gross"], json!(250.0));
+}
+
+#[test]
 fn parse_timecard_form() {
     let f = parse::parse_timecard_form(&form_html());
     assert_eq!(f["editable"], true);
@@ -700,4 +716,44 @@ fn cli_rate_stage_copy_staged() {
     assert!(st[2].get("rate").is_none());
     let out = run(&d, &["timecard", "set-day", "2026-11-23", "--start", "8am", "--end", "6pm", "--rate", " "]);
     assert_eq!(out.code, 1);
+}
+
+const XERO_CSV: &str = "*ContactName,EmailAddress,*InvoiceNumber,Reference,*InvoiceDate,*DueDate,InventoryItemCode,*Description,*Quantity,*UnitAmount,*AccountCode,*TaxType
+Acme Pictures,,INV-100,Spot Job,11/20/2026,12/20/2026,2nd AC (Normal 1.0x),\"Pre Day 01
+10:30 AM - 5:30 PM (-30m Lunch)
+*Minimum 10 Hour Day*\",1,500,200,None
+Acme Pictures,,INV-100,Spot Job,11/20/2026,12/20/2026,2nd AC (Normal 1.0x),\"Shoot Day 01
+8:00 AM - 3:30 PM (-60m Lunch)\",1,600,200,None
+Acme Pictures,,INV-100,Spot Job,11/20/2026,12/20/2026,2nd AC (Overtime 1.5x),\"Shoot Day 01 
+3:30 PM - 6:30 PM\",3,90,200,None
+Acme Pictures,,INV-100,Spot Job,11/20/2026,12/20/2026,Camera Assistant Kit,Dates: 11/16/26,1,50,200,None
+Acme Pictures,,INV-100,Spot Job,11/20/2026,12/20/2026,Mileage ($0.70/mi),\"Dates: 11/16/26
+Shoot Day 01: 6.5mi + 6.6mi = 13.1mi\",13.1,0.7,200,None
+";
+
+#[test]
+fn parse_crewcall_xero_invoice() {
+    let r = importers::parse_crewcall_xero(XERO_CSV).unwrap();
+    assert_eq!(r["invoice"]["number"], "INV-100");
+    let days = r["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2);
+    assert_eq!(days[0]["label"], "Pre Day 01");
+    assert_eq!(days[0]["call"], "10:30 AM");
+    assert_eq!(days[0]["wrap"], "5:30 PM");
+    assert_eq!(days[0]["lunch_minutes"], 30);
+    assert_eq!(days[0]["minimum_day"], "Minimum 10 Hour Day");
+    assert!(days[0]["date"].is_null());
+    assert_eq!(days[1]["call"], "8:00 AM");
+    assert_eq!(days[1]["normal_wrap"], "3:30 PM");
+    assert_eq!(days[1]["wrap"], "6:30 PM");
+    assert_eq!(days[1]["overtime"][0]["multiplier"], "1.5");
+    assert_eq!(r["kit"][0]["dates"], json!(["2026-11-16"]));
+    assert_eq!(r["kit"][0]["unit_amount"], json!(50.0));
+    let mi = &r["mileage"][0];
+    assert_eq!(mi["label"], "Shoot Day 01");
+    assert_eq!(mi["miles"], json!(13.1));
+    assert_eq!(mi["legs_miles"], json!([6.5, 6.6]));
+    assert_eq!(mi["rate_per_mile"], json!(0.7));
+    assert!(r["notes"].as_array().unwrap().is_empty());
+    assert!(!r.to_string().contains("600"));
 }

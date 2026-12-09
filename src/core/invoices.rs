@@ -561,11 +561,14 @@ pub fn create_invoice(wb: &mut Wrapbook, project_id: i64, start_date: &str, appl
                             "start_date": start_date, "week_ending": week_ending,
                             "options": options, "form_data": form_data, "applied": false});
     if apply {
-        tab.act_and_wait_navigation(
+        // Turbo may update the page without a navigation, so wait for the form's response instead.
+        let status = tab.act_and_wait_save(
             JS_REQUEST_SUBMIT,
             json!([sel, r#"button[data-tracking-id="timecard.worker-new-create"]"#]),
+            &action,
             Duration::from_secs(60),
         )?;
+        crate::core::writes::check_save_status(&mut tab, status, "the new invoice")?;
         let url = tab.url()?;
         result["applied"] = json!(true);
         result["after_url"] = json!(url);
@@ -618,11 +621,13 @@ pub fn request_agent(wb: &mut Wrapbook, project_id: i64, agent_email: &str, appl
     let mut result = json!({"project_id": project_id, "project": hd["name"], "action": action, "method": "POST",
                             "form_data": form_data, "applied": false});
     if apply {
-        tab.act_and_wait_navigation(
+        let status = tab.act_and_wait_save(
             JS_REQUEST_SUBMIT,
             json!([sel, r#"button[type=submit]:not([data-action*="close"])"#]),
+            &action,
             Duration::from_secs(60),
         )?;
+        crate::core::writes::check_save_status(&mut tab, status, "the agent request")?;
         let url = tab.url()?;
         result["applied"] = json!(true);
         result["after_url"] = json!(url);

@@ -147,6 +147,9 @@ pub fn commands() -> Vec<(&'static str, Command)> {
             .arg(Arg::new("stage").long("stage").action(ArgAction::SetTrue).help("Stage the days for `timecard save`"))
             .arg(Arg::new("rate").long("rate").value_name("RATE")
                 .help("Rate for the day: exact rate id or part of its label (see `timecard rates`); must match one"))),
+        ("import", Command::new("crewcall-xero")
+            .about("Read Crew Call's Xero invoice CSV and preview its days, lunch, mileage and kit (preview only).")
+            .arg(Arg::new("xero_csv").value_name("XERO_CSV").required(true).value_parser(exists_file))),
         ("export", Command::new("week").about("Export a timecard's days and allowances as CSV or JSON.")
             .arg(pos_i64("submission_id", false))
             .arg(project_opt())
@@ -201,6 +204,7 @@ pub fn dispatch(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option
         ("status", "payments") => status_payments(ctx, m),
         ("status", "paystub") => status_paystub(ctx, m),
         ("import", "crewcall") => import_crewcall(ctx, m),
+        ("import", "crewcall-xero") => import_crewcall_xero(ctx, m),
         ("export", "week") => export_week(ctx, m),
         ("tax", "list") => tax_list(ctx, m),
         ("tax", "download") => tax_download(ctx, m),
@@ -736,6 +740,44 @@ fn import_crewcall(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
             println!("- {}", pystr(n));
         }
         println!("{}", if r["staged"] == true { "Staged. Run `timecard save` to preview." } else { "Preview only. Add --stage to stage these days." });
+    });
+    Ok(())
+}
+
+fn import_crewcall_xero(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
+    let path = arg_str(m, "xero_csv").unwrap();
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8(bytes).map_err(|e| err!("UnicodeDecodeError", "{e}"))?;
+    let data = importers::parse_crewcall_xero(&text)?;
+    ctx.emit(&data, |r| {
+        let inv = &r["invoice"];
+        println!("Crew Call Xero invoice {} {}", pystr(&inv["number"]), pystr(&inv["reference"]));
+        if arr(&r["days"]).is_empty() {
+            println!("No day lines.");
+        } else {
+            table(
+                &["Day", "Role", "Call", "Wrap", "Lunch", "OT"],
+                arr(&r["days"]).iter()
+                    .map(|d| vec![c(&d["label"]), c(&d["role"]), c(&d["call"]), c(&d["wrap"]),
+                                  if d["lunch_minutes"].is_null() { String::new() } else { format!("{} min", pystr(&d["lunch_minutes"])) },
+                                  arr(&d["overtime"]).iter().map(|o| format!("{}x", pystr(&o["multiplier"]))).collect::<Vec<_>>().join(", ")])
+                    .collect(),
+            );
+        }
+        for k in arr(&r["kit"]) {
+            println!("Kit: {} x {} on {}", pystr(&k["units"]), money_v(&k["unit_amount"]),
+                     arr(&k["dates"]).iter().map(pystr).collect::<Vec<_>>().join(", "));
+        }
+        for mi in arr(&r["mileage"]) {
+            println!("Mileage {}: {} mi{} on {}", c(&mi["label"]), c(&mi["miles"]),
+                     if mi["rate_per_mile"].is_null() { String::new() } else { format!(" at ${}/mi", pystr(&mi["rate_per_mile"])) },
+                     arr(&mi["dates"]).iter().map(pystr).collect::<Vec<_>>().join(", "));
+        }
+        for n in arr(&r["notes"]) {
+            println!("- {}", pystr(n));
+        }
+        println!("Preview only: the Xero export has no day dates or meal start/end. Import the job report CSV \
+                  (`import crewcall REPORT_CSV --stage`) to stage the days.");
     });
     Ok(())
 }

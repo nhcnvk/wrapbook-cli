@@ -65,6 +65,8 @@ wrapbook-cli timecard rates                                            # multi-r
 wrapbook-cli timecard set-day 2026-11-20 --start 8am --end 7pm --rate prep   # per-day rate: id or unique part of label
 wrapbook-cli import crewcall "Report.csv" --stage                     # or stage days from Crew Call
 wrapbook-cli --json timecard save                                     # dry run: exact form data, saves nothing
+wrapbook-cli import crewcall-mileage "Report.csv" --check             # dry-run mileage allowances for the in-week days
+wrapbook-cli import crewcall-xero "Invoice.csv"                       # preview-only: days/lunch/OT/mileage/kit from Crew Call's Xero export
 wrapbook-cli kit add --date D --daily 500 --units 1 --items-file kit.txt --file quote.pdf          # dry run
 wrapbook-cli allowance add --kind mileage --date D --miles 42.5 --file log.pdf                     # dry run
 wrapbook-cli allowance add --kind expense --date D --amount 22 --notes Parking --file receipt.pdf  # dry run
@@ -73,7 +75,12 @@ wrapbook-cli notes add "text" --timecard T --project P               # dry run
 wrapbook-cli invite accept <token|name>                              # dry run: preview the invite
 wrapbook-cli onboarding confirm-details <wizard_id>                  # dry run: step 1 exactly as pre-filled
 ```
-To actually write, add `--apply` (or `--confirm` for `timecard submit`).
+To actually write, add `--apply` (or `--confirm` for `timecard submit`). `import crewcall-mileage --apply` adds one
+mileage allowance per in-week day (dry-runs all first, attaches a generated trimmed log unless `--file`); `import crewcall-xero`
+never writes (no day dates or meal times in that export; use `import crewcall` for staging days).
+Saves wait for Wrapbook's response: a 4xx comes back as an error with the form's validation text, and a "did not answer"
+timeout means check Wrapbook before retrying (never retry blindly). A session in another `WRAPBOOK_CLI_SESSION` file
+still honours the default session's `writes_verified`/`submit_verified`.
 
 On day-rate deals Wrapbook records worked days only: `timecard save` marks each day worked and sends no times.
 The dry run says so (`worked_day_only`), so don't promise the user that start/end/meal times were recorded.
