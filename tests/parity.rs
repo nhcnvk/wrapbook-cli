@@ -74,3 +74,24 @@ fn tempfile_dir() -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+
+/// Wrapbook keeps onboarding's Next disabled until the worker ticks a perjury certification. The CLI
+/// must refuse (naming the checkbox) instead of ticking it, clicking, or waiting for a navigation.
+#[test]
+fn onboarding_refuses_disabled_next() {
+    use wrapbook_cli::core::onboarding::next_blocked;
+    let blocked = json!({"has_submit": true, "submit_disabled": true, "unticked": [
+        {"name": "worker[confirm_accurate]", "label": "I certify the above is true", "required": true}]});
+    let msg = next_blocked(&blocked).expect("must refuse");
+    assert!(msg.contains("I certify the above is true"), "{msg}");
+    assert!(msg.contains("worker[confirm_accurate]"), "{msg}");
+    assert!(msg.contains("tick it yourself"), "{msg}");
+    let unlabelled = json!({"submit_disabled": true, "unticked": [{"name": "worker[x]", "label": ""}]});
+    assert!(next_blocked(&unlabelled).unwrap().contains("worker[x]"));
+    assert!(next_blocked(&json!({"submit_disabled": true, "unticked": []})).is_some());
+    let ok = json!({"has_submit": true, "submit_disabled": false, "unticked": [{"name": "worker[news]", "label": "News"}]});
+    assert_eq!(next_blocked(&ok), None);
+    // The probe never changes the page: no click/check calls.
+    let js = wrapbook_cli::core::onboarding::JS_NEXT_STATE;
+    assert!(!js.contains(".click(") && !js.contains("checked =") && !js.contains("requestSubmit"));
+}

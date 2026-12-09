@@ -81,6 +81,7 @@ pub fn commands() -> Vec<(&'static str, Command)> {
                 .arg(Arg::new("file").required(true)),
         ),
         ("debug", Command::new("parsers").about("List the parsers `debug parse` knows.")),
+        ("debug", Command::new("commands").about("Dump every command, argument and option as JSON (CLI parity checks).")),
     ]
 }
 
@@ -97,8 +98,68 @@ pub fn dispatch(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option
             });
             Ok(())
         }
+        ("debug", "commands") => {
+            let mut out = Vec::new();
+            walk(&crate::cli::build(), &mut vec![], &mut out);
+            println!("{}", pretty(&json!(out)));
+            Ok(())
+        }
         _ => return None,
     })
+}
+
+macro_rules! vp {
+    ($t:ty) => {{
+        let p: clap::builder::ValueParser = clap::value_parser!($t).into();
+        p.type_id()
+    }};
+}
+
+fn type_name(a: &clap::Arg) -> &'static str {
+    let id = a.get_value_parser().type_id();
+    if id == vp!(i64) {
+        "int"
+    } else if id == vp!(f64) {
+        "float"
+    } else if id == vp!(bool) {
+        "bool"
+    } else {
+        "str"
+    }
+}
+
+fn walk(c: &Command, path: &mut Vec<String>, out: &mut Vec<Value>) {
+    let params: Vec<Value> = c
+        .get_arguments()
+        .filter(|a| !["help", "version", "json", "dry-run"].contains(&a.get_id().as_str()))
+        .map(|a| {
+            let flag = matches!(a.get_action(), clap::ArgAction::SetTrue | clap::ArgAction::SetFalse);
+            let choices: Vec<String> =
+                a.get_possible_values().iter().map(|p| p.get_name().to_string()).collect();
+            json!({
+                "name": a.get_id().as_str(),
+                "long": a.get_long().map(|l| format!("--{l}")),
+                "aliases": a.get_all_aliases().unwrap_or_default().iter().map(|l| format!("--{l}")).collect::<Vec<_>>(),
+                "short_aliases": a.get_all_short_aliases().unwrap_or_default().iter().map(|l| format!("-{l}")).collect::<Vec<_>>(),
+                "short": a.get_short().map(|s| format!("-{s}")),
+                "positional": a.is_positional(),
+                "required": a.is_required_set(),
+                "flag": flag,
+                "multiple": matches!(a.get_action(), clap::ArgAction::Append),
+                "type": if flag { "bool" } else { type_name(a) },
+                "choices": choices,
+                "default": a.get_default_values().first().map(|d| d.to_string_lossy().to_string()),
+            })
+        })
+        .collect();
+    if !path.is_empty() {
+        out.push(json!({"path": path.join(" "), "hidden": c.is_hide_set(), "params": params}));
+    }
+    for sc in c.get_subcommands() {
+        path.push(sc.get_name().to_string());
+        walk(sc, path, out);
+        path.pop();
+    }
 }
 
 /// Always prints JSON (the parser's result, or `{"error", "message"}` with exit code 1).

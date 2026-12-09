@@ -55,6 +55,54 @@ const JS_STATE: &str = r##"sel => {
           fields: [...new FormData(f).keys()].filter(k => k !== 'authenticity_token').length};
 }"##;
 
+/// What the Next button needs: whether the form's last submit button is disabled, and every unticked
+/// checkbox with its label (Wrapbook keeps Next disabled until `worker[confirm_accurate]`, a perjury
+/// certification, is ticked by the worker).
+pub const JS_NEXT_STATE: &str = r##"sel => {
+  const f = document.querySelector(sel);
+  const all = f.querySelectorAll('button[type="submit"]');
+  const b = all.length ? all[all.length - 1] : null;
+  const labelOf = c => {
+    const l = c.closest('label') || (c.id ? document.querySelector(`label[for="${CSS.escape(c.id)}"]`) : null);
+    return ((l && (l.innerText || l.textContent)) || '').replace(/\s+/g, ' ').trim();
+  };
+  const unticked = [...f.querySelectorAll('input[type=checkbox]')].filter(c => !c.checked && !c.disabled)
+    .map(c => ({name: c.name || null, label: labelOf(c), required: c.required}));
+  return {has_submit: !!b, submit_disabled: !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true')),
+          unticked};
+}"##;
+
+/// Refusal when Next can't be clicked as-is. The CLI never ticks certifications for the worker.
+pub fn next_blocked(next: &Value) -> Option<String> {
+    if next["submit_disabled"] != json!(true) {
+        return None;
+    }
+    let boxes: Vec<String> = next["unticked"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    let label = c["label"].as_str().filter(|l| !l.is_empty());
+                    let name = c["name"].as_str().unwrap_or("?");
+                    match label {
+                        Some(l) => format!("\"{l}\" ({name})"),
+                        None => name.to_string(),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let what = if boxes.is_empty() {
+        "Wrapbook keeps the Next button disabled".to_string()
+    } else {
+        format!("Wrapbook keeps the Next button disabled until this is ticked: {}", boxes.join("; "))
+    };
+    Some(format!(
+        "{what}. The CLI never ticks certifications for you: open the personal details step in Wrapbook, \
+         check the details, tick it yourself, and click Next there (or re-run this afterwards)."
+    ))
+}
+
 /// Click the form's last submit button (Next), like `locator(form + ' button[type="submit"]').last.click()`.
 const JS_CLICK_LAST_SUBMIT: &str = r##"sel => {
   const all = document.querySelectorAll(sel + ' button[type="submit"]');
@@ -89,6 +137,11 @@ pub fn confirm_personal_details(wb: &mut Wrapbook, wid: i64, apply: bool) -> Res
             "Required fields are empty: {}. Fill them in Wrapbook first.",
             pyrepr(&state["missing_required"])
         ));
+    }
+    // Checked in dry runs too: never click (or wait on) a disabled Next.
+    let next = tab.eval(JS_NEXT_STATE, json!(form))?;
+    if let Some(msg) = next_blocked(&next) {
+        return Err(err!("WrapbookError", "{msg}"));
     }
     if apply {
         tab.act_and_wait_navigation(JS_CLICK_LAST_SUBMIT, json!(form), Duration::from_secs(60))?;
