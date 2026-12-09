@@ -161,6 +161,26 @@ def collect(paths: list[str], py_tests: str | None) -> list[tuple[str, str]]:
     return items
 
 
+def mutants(items: list[tuple[str, str]], n: int) -> list[tuple[str, str]]:
+    """Variants of each HTML input with one element (and its subtree) removed, spread evenly."""
+    from bs4 import BeautifulSoup
+
+    out = []
+    for label, text in items:
+        if label.lower().endswith(".csv") or label.endswith("_CSV"):
+            continue
+        count = len(BeautifulSoup(text, "lxml").find_all(True))
+        step = max(1, count // n)
+        for i in range(2, count, step):  # skip <html> and <body>
+            soup = BeautifulSoup(text, "lxml")
+            els = soup.find_all(True)
+            if i >= len(els) or els[i].name in ("html", "body", "head"):
+                continue
+            els[i].decompose()
+            out.append((f"{label}~del{i}", str(soup)))
+    return out
+
+
 # ── running ───────────────────────────────────────────────────────────────
 
 class Raised:
@@ -281,12 +301,16 @@ def main(argv=None) -> int:
     ap.add_argument("--max-diffs", type=int, default=15, help="Diff lines shown per case")
     ap.add_argument("--ignore-order", action="store_true", help="Don't report dict key order")
     ap.add_argument("--json", action="store_true", help="Machine-readable results")
+    ap.add_argument("--mutate", type=int, default=0, metavar="N",
+                    help="Also test up to N variants per HTML input, each with one element removed")
     ap.add_argument("--show-order", action="store_true", help="List order-only differences in the diffs too")
     a = ap.parse_args(argv)
 
     items = collect(a.paths, a.py_tests)
     if not items:
         ap.error("no inputs")
+    if a.mutate:
+        items += mutants(items, a.mutate)
     cases = []
     for label, text in items:
         kind = "csv" if label.lower().endswith(".csv") or label.endswith("_CSV") else "html"

@@ -758,6 +758,9 @@ const JS_READ: &str = r#"
 }
 "#;
 
+const SAVE_TIMEOUT: &str = "Save was clicked but Wrapbook did not answer in time. Check the timecard \
+                            (`allowance list`) before trying again, or it may be added twice.";
+
 const JS_AFTER: &str = r#"([action]) => { const f = document.querySelector(`form[action="${action}"]`);
                      return {url: location.href, still_open: !!(f && f.closest('dialog')?.open),
                        errors: f ? [...f.querySelectorAll('.form-input__error')].map(e => e.innerText.trim())
@@ -833,7 +836,11 @@ fn run_fill(tab: &mut Tab<'_>, spec: &Kind, action: &str, values: &Value, files:
         tab.click(&format!(r#"{fsel} button[type=submit][name="payables_submission_id"]"#), false)?;
         // Let the click's request register before waiting for the network to settle.
         tab.sleep(Duration::from_millis(300))?;
-        tab.wait_network_idle(Duration::from_secs(120))?;
+        // Python's wait_for_load_state("networkidle", timeout=120000) raises here; never report a
+        // save that Wrapbook didn't finish answering as applied.
+        if !tab.wait_network_idle(Duration::from_secs(120))? {
+            return Err(wb(SAVE_TIMEOUT));
+        }
         tab.sleep(Duration::from_secs(1))?;
         let after = tab.eval(JS_AFTER, json!([action]))?;
         let errors: Vec<&str> = after["errors"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -878,8 +885,7 @@ pub fn fill_allowance(wbk: &mut Wrapbook, project_id: i64, submission_id: i64, w
             Err(e) if e.message.contains("TimeoutError") => {
                 // Retry only page loads; never re-run once Save has been clicked.
                 if submitted {
-                    return Err(wb("Save was clicked but Wrapbook did not answer in time. Check the timecard \
-                                   (`allowance list`) before trying again, or it may be added twice."));
+                    return Err(wb(SAVE_TIMEOUT));
                 }
                 if attempt == 2 {
                     return Err(wb(format!("Wrapbook did not load the form in time: {path}")));
