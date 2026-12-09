@@ -369,7 +369,16 @@ pub fn parse_timecard_form(html: &str) -> Value {
             }));
         }
     }
-    let week_start = types.iter().find_map(|t| t["week_start"].as_str().map(str::to_string));
+    // The timecard's own day rows are the truth. The allowance links' start_date can be stale
+    // (seen live on a declined timecard: links said one week, the days were three weeks later).
+    // Python took it from the links only; we fall back to them when there are no day rows.
+    let first_day = shifts
+        .values()
+        .filter_map(|s| s.get("date").and_then(Value::as_str))
+        .filter(|d| re!(r"^\d{4}-\d{2}-\d{2}$").is_match(d))
+        .min()
+        .map(str::to_string);
+    let week_start = first_day.or_else(|| types.iter().find_map(|t| t["week_start"].as_str().map(str::to_string)));
     json!({
         "editable": true,
         "form_id": ov(h::attr(form, "id")),

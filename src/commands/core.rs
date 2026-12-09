@@ -456,6 +456,9 @@ fn timecard_save(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
                     println!("  {k} = {}", py_repr_value(&kv[1]));
                 }
             }
+            for w in arr(&r["warnings"]) {
+                println!("! {}", w.as_str().unwrap_or(""));
+            }
             println!("Add --apply to save the draft in Wrapbook.");
         }
     });

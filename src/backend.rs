@@ -387,7 +387,8 @@ impl Tab<'_> {
         Ok(())
     }
 
-    /// Like Playwright's `fill`: set the value of an input/textarea and fire input + change.
+    /// Like Playwright's `fill`: set the value of an input/textarea, fire input + change, then blur
+    /// (Playwright's next action moves focus away, which runs Wrapbook's blur formatters, e.g. "1" -> "1.00").
     pub fn fill(&mut self, selector: &str, value: &str) -> Result<()> {
         self.require(selector)?;
         self.eval(
@@ -397,7 +398,10 @@ impl Tab<'_> {
                const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
                setter.call(el, v);
                el.dispatchEvent(new Event('input', {bubbles: true}));
-               el.dispatchEvent(new Event('change', {bubbles: true})); }",
+               el.dispatchEvent(new Event('change', {bubbles: true}));
+               el.blur();
+               el.dispatchEvent(new FocusEvent('blur'));
+               el.dispatchEvent(new FocusEvent('focusout', {bubbles: true})); }",
             json!([selector, value]),
         )?;
         Ok(())

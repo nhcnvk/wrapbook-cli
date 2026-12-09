@@ -18,13 +18,30 @@ const JS_FILL_TIMECARD: &str = r#"
   const dateInputs = [...form.querySelectorAll('input[name$="[date]"][name^="payables_submission[shifts_attributes]"]')];
   const byDate = Object.fromEntries(dateInputs.map(i => [i.value, i.name.match(/\[(\d+)\]\[date\]/)[1]]));
   const touched = [];
+  const dayOnly = [];
   for (const d of days) {
     const idx = byDate[d.date];
     if (idx === undefined) return {error: `Date ${d.date} is not on this timecard (week has ${Object.keys(byDate).join(', ')})`};
     touched.push(idx);
+    // Wrapbook keeps a day's time inputs disabled (so they're never submitted) until its
+    // "worked day" checkbox is ticked. Click it so Wrapbook's own handler enables them.
+    const working = Object.values(d.fields).some(v => v);
+    const inRow = sel => [...form.querySelectorAll(sel)].find(e =>
+      e.closest('[data-timecard--user-workday-index]')?.getAttribute('data-timecard--user-workday-index') === String(idx));
+    const expand = inRow('[data-action*="user-workday#expandDay"]');
+    if (working && expand && expand.offsetParent !== null) expand.click();
+    const wd = form.querySelector(`input[type=checkbox][name="payables_submission[shifts_attributes][${idx}][detail_attributes][worked_day]"]`);
+    if (wd && wd.checked !== working) wd.click();
+    const start = form.querySelector(`[name="payables_submission[shifts_attributes][${idx}][detail_attributes][localized_start_at]"]`);
+    if (working && wd && start && start.disabled) {
+      // Day-rate deals record worked days only: Wrapbook keeps the time inputs off for them.
+      dayOnly.push(d.date);
+      continue;
+    }
     for (const [field, value] of Object.entries(d.fields)) {
       const el = form.querySelector(`[name="payables_submission[shifts_attributes][${idx}][detail_attributes][${field}]"]`);
       if (!el) return {error: `Field ${field} not found for ${d.date}`};
+      if (working && el.disabled) return {error: `Wrapbook kept ${field} disabled on ${d.date} after marking the day worked; check the day in Wrapbook`};
       const fp = el._flatpickr || el.closest('.flatpickr')?._flatpickr;
       if (value === '' || value === null) { if (fp) fp.clear(); else el.value = ''; }
       else if (fp) fp.setDate(value, true, 'h:iK'); else el.value = value;
@@ -37,7 +54,8 @@ const JS_FILL_TIMECARD: &str = r#"
     .filter(([k]) => k !== 'authenticity_token')
     .filter(([k]) => !k.includes('shifts_attributes') || touched.some(i => k.includes(`[shifts_attributes][${i}]`)));
   return {form_action: form.getAttribute('action'), method: 'PATCH', form_data: fd,
-          dates: days.map(d => d.date)};
+          dates: days.map(d => d.date), worked_day_only: dayOnly,
+          warnings: dayOnly.map(d => `${d}: this deal records worked days only, so the day is marked worked and the times are not sent`)};
 }
 "#;
 
