@@ -366,7 +366,7 @@ fn txt_skipping(el: ElementRef<'_>, removed: &[NodeId]) -> String {
     }
     let mut parts = Vec::new();
     for n in el.descendants() {
-        if let scraper::Node::Text(t) = n.value() {
+        if let Some(t) = html::text_node(n) {
             if n.ancestors().any(|a| removed.contains(&a.id())) {
                 continue;
             }

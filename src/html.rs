@@ -61,11 +61,30 @@ pub fn root(doc: &Html) -> ElementRef<'_> {
 }
 
 /// Text nodes under `el`, in document order.
+///
+/// Like BeautifulSoup's `get_text()`: strings inside `<template>`, `<script>`, `<style>`, `<rt>` and
+/// `<rp>` are special string types in bs4 (TemplateString, Script, ...) and are left out.
 pub fn strings<'a>(el: ElementRef<'a>) -> impl Iterator<Item = &'a str> {
     el.descendants().filter_map(|n| match n.value() {
-        Node::Text(t) => Some(&**t),
+        Node::Text(t) if !in_string_container(n) => Some(&**t),
         _ => None,
     })
+}
+
+/// The text of a text node that `get_text()` would include (see [`strings`]); None otherwise.
+pub fn text_node<'a>(n: ego_tree::NodeRef<'a, Node>) -> Option<&'a str> {
+    match n.value() {
+        Node::Text(t) if !in_string_container(n) => Some(&**t),
+        _ => None,
+    }
+}
+
+const STRING_CONTAINERS: &[&str] = &["template", "script", "style", "rt", "rp"];
+
+fn in_string_container(n: ego_tree::NodeRef<'_, Node>) -> bool {
+    n.ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|a| STRING_CONTAINERS.contains(&a.value().name()))
 }
 
 /// `_txt(el)`: text joined by single spaces, whitespace collapsed. Empty string for None.
@@ -83,7 +102,7 @@ pub fn txt_without(el: ElementRef<'_>, exclude: &str) -> String {
     let skip: Vec<NodeId> = select(el, exclude).iter().map(|e| e.id()).collect();
     let mut parts = Vec::new();
     for n in el.descendants() {
-        if let Node::Text(t) = n.value() {
+        if let Some(t) = text_node(n) {
             if n.ancestors().any(|a| skip.contains(&a.id())) {
                 continue;
             }
@@ -193,8 +212,14 @@ pub fn find_all_attr_re<'a>(el: ElementRef<'a>, tagname: &str, attr_name: &str, 
 }
 
 /// Direct child elements (`find_all(recursive=False)`).
+///
+/// html5ever always creates a `<head>`; lxml only does when the source has head content. An empty
+/// `<head>` is skipped so walks over `<html>`'s children see what BeautifulSoup + lxml sees.
 pub fn children<'a>(el: ElementRef<'a>) -> Vec<ElementRef<'a>> {
-    el.children().filter_map(ElementRef::wrap).collect()
+    el.children()
+        .filter_map(ElementRef::wrap)
+        .filter(|c| !(tag(*c) == "head" && !c.has_children()))
+        .collect()
 }
 
 /// `el.find_next_sibling(tag)`.

@@ -88,7 +88,7 @@ pub fn parse_project_header(html: &str) -> Value {
 fn txt_skipping(el: El<'_>, skip: Option<El<'_>>) -> String {
     let mut parts = Vec::new();
     for n in el.descendants() {
-        if let scraper::Node::Text(tx) = n.value() {
+        if let Some(tx) = h::text_node(n) {
             if skip.is_some_and(|s| n.ancestors().any(|a| a.id() == s.id())) {
                 continue;
             }
