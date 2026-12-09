@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 pub const BASE: &str = "https://app.wrapbook.com";
 
-pub const LOGIN_HINT: &str = "Wrapbook session is not logged in. Open the dedicated Wrapbook Chrome \
-(`wrapbook-cli browser start` on a desktop session), log in with MFA, then retry.";
+pub const LOGIN_HINT: &str = "Wrapbook session is not logged in. Run `wrapbook-cli auth login`, log in (with MFA) \
+in the Wrapbook Chrome window it opens, then retry.";
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -30,13 +30,28 @@ pub fn cdp_url() -> String {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("HOME")
+        .or_else(|| if cfg!(windows) { std::env::var_os("USERPROFILE") } else { None })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Default Chrome profile dir for `os` (a `std::env::consts::OS` value). Linux keeps `~/.config/wrapbook-chrome`.
+pub fn default_profile_dir(os: &str, home: &std::path::Path, env: impl Fn(&str) -> Option<String>) -> PathBuf {
+    match os {
+        "macos" => home.join("Library").join("Application Support").join("wrapbook-chrome"),
+        "windows" => match env("LOCALAPPDATA") {
+            Some(l) if !l.is_empty() => PathBuf::from(l).join("wrapbook-chrome"),
+            _ => home.join("AppData").join("Local").join("wrapbook-chrome"),
+        },
+        _ => home.join(".config").join("wrapbook-chrome"),
+    }
 }
 
 pub fn profile_dir() -> PathBuf {
     std::env::var_os("WRAPBOOK_CHROME_PROFILE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config").join("wrapbook-chrome"))
+        .unwrap_or_else(|| default_profile_dir(std::env::consts::OS, &home(), |k| std::env::var(k).ok()))
 }
 
 pub fn auth_err() -> WbError {
@@ -45,23 +60,64 @@ pub fn auth_err() -> WbError {
 
 // ── Chrome process management ────────────────────────────────────────────
 
-pub fn find_chrome() -> Result<String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
-        for dir in std::env::split_paths(&path) {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Ok(p.to_string_lossy().into_owned());
+/// Where Chrome may live for `os`, in order of preference. Pure, so tests can check every OS.
+pub fn chrome_candidates(os: &str, env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    let nonempty = |k: &str| env(k).filter(|s| !s.is_empty());
+    match os {
+        "macos" => {
+            let apps = [
+                "Google Chrome.app/Contents/MacOS/Google Chrome",
+                "Chromium.app/Contents/MacOS/Chromium",
+            ];
+            for a in apps {
+                v.push(PathBuf::from("/Applications").join(a));
+            }
+            if let Some(h) = nonempty("HOME") {
+                for a in apps {
+                    v.push(PathBuf::from(&h).join("Applications").join(a));
+                }
+            }
+        }
+        "windows" => {
+            for k in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+                if let Some(d) = nonempty(k) {
+                    v.push(PathBuf::from(d).join("Google").join("Chrome").join("Application").join("chrome.exe"));
+                }
+            }
+        }
+        _ => {
+            let path = env("PATH").unwrap_or_default();
+            for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
+                for dir in std::env::split_paths(&path) {
+                    v.push(dir.join(name));
+                }
+            }
+            for p in ["/opt/google/chrome/chrome", "/opt/pw-browsers/chromium"] {
+                v.push(PathBuf::from(p));
             }
         }
     }
-    for p in ["/opt/google/chrome/chrome", "/opt/pw-browsers/chromium"] {
-        if std::path::Path::new(p).exists() {
-            return Ok(p.into());
+    v
+}
+
+pub fn find_chrome() -> Result<String> {
+    if let Some(p) = std::env::var_os("WRAPBOOK_CHROME").filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(p);
+        return if p.is_file() {
+            Ok(p.to_string_lossy().into_owned())
+        } else {
+            Err(wb(format!("WRAPBOOK_CHROME is set to {} but that is not an existing file.", p.display())))
+        };
+    }
+    let env = |k: &str| std::env::var(k).ok();
+    for p in chrome_candidates(std::env::consts::OS, env) {
+        if p.exists() {
+            return Ok(p.to_string_lossy().into_owned());
         }
     }
     Err(wb("Chrome not found. Install Google Chrome (https://www.google.com/chrome/) \
-            or set PATH so `google-chrome` resolves."))
+            or set WRAPBOOK_CHROME to the browser executable."))
 }
 
 pub fn cdp_version(timeout: Duration) -> Option<Value> {
@@ -121,6 +177,22 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
         std::thread::sleep(Duration::from_millis(500));
     }
     Err(wb(format!("Chrome did not open CDP on {url} within {}s", wait.as_secs())))
+}
+
+/// Open a foreground Chrome window on the Wrapbook login/projects page. The window is left open.
+pub fn open_login_window() -> Result<()> {
+    let info = cdp_version(Duration::from_secs(2)).ok_or_else(|| {
+        WbError::new("BrowserNotRunning", format!("The dedicated Wrapbook Chrome is not running on {}.", cdp_url()))
+    })?;
+    let ws = info["webSocketDebuggerUrl"].as_str().ok_or_else(|| wb("Chrome gave no DevTools websocket URL"))?;
+    let mut cdp = Cdp::connect(ws)?;
+    cdp.call(
+        None,
+        "Target.createTarget",
+        json!({"url": format!("{BASE}/u/projects"), "newWindow": true, "background": false}),
+        CALL_TIMEOUT,
+    )?;
+    Ok(())
 }
 
 pub fn is_login_url(url: &str) -> bool {
@@ -221,7 +293,7 @@ impl Wrapbook {
             WbError::new(
                 "BrowserNotRunning",
                 format!(
-                    "The dedicated Wrapbook Chrome is not running on {}. Start it with `wrapbook-cli browser start`.",
+                    "The dedicated Wrapbook Chrome is not running on {}. Run `wrapbook-cli auth login` to start it and log in.",
                     cdp_url()
                 ),
             )

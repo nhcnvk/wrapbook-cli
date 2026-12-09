@@ -14,7 +14,7 @@ use crate::session::Session;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -57,6 +57,16 @@ fn own_commands() -> Vec<(&'static str, Command)> {
         ),
         ("browser", Command::new("status").about("Show whether the dedicated Chrome is reachable.")),
         ("auth", Command::new("status").about("Check that the dedicated Chrome is logged in to Wrapbook.")),
+        (
+            "auth",
+            Command::new("login")
+                .about("Open the Wrapbook Chrome window and wait while you log in (including MFA).")
+                .arg(Arg::new("timeout").long("timeout").value_parser(clap::value_parser!(u64)).default_value("600")
+                    .help("Seconds to wait for the login"))
+                .arg(Arg::new("display").long("display").help("X display for the window (default $DISPLAY or $WRAPBOOK_DISPLAY)"))
+                .arg(Arg::new("no-wait").long("no-wait").action(ArgAction::SetTrue)
+                    .help("Open the login window and return without waiting")),
+        ),
     ]
 }
 
@@ -134,8 +144,63 @@ fn run_own(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option<Resu
             ctx.emit(&res, |_| println!("Logged in to Wrapbook."));
             Ok(())
         })(),
+        ("auth", "login") => auth_login(ctx, m),
         _ => return None,
     })
+}
+
+fn auth_login(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
+    let timeout = m.get_one::<u64>("timeout").copied().unwrap_or(600);
+    let no_wait = arg_flag(m, "no-wait");
+    let started = Instant::now();
+    if backend::cdp_version(Duration::from_secs(2)).is_none() {
+        backend::start_browser(false, arg_str(m, "display"), Duration::from_secs(20.min(timeout.max(1))))?;
+    } else {
+        let logged_in = backend::Wrapbook::connect().and_then(|mut w| w.status());
+        match logged_in {
+            Ok(mut res) => {
+                res["already"] = json!(true);
+                res["waited_s"] = json!(0);
+                ctx.emit(&res, |_| println!("Already logged in to Wrapbook."));
+                return Ok(());
+            }
+            Err(e) if is_not_yet(&e) => backend::open_login_window()?,
+            Err(e) => return Err(e),
+        }
+    }
+    eprintln!("Log in to Wrapbook in the Chrome window (including MFA). Waiting up to {timeout} s\u{2026}");
+    if no_wait {
+        let res = json!({"logged_in": false, "waiting": false, "window_opened": true});
+        ctx.emit(&res, |_| println!("Login window opened. Run `wrapbook-cli auth login` to wait for the login."));
+        return Ok(());
+    }
+    let limit = Duration::from_secs(timeout);
+    loop {
+        match backend::Wrapbook::connect().and_then(|mut w| w.status()) {
+            Ok(_) => break,
+            Err(e) if is_not_yet(&e) => {}
+            Err(e) => return Err(e),
+        }
+        if started.elapsed() >= limit {
+            return Err(WbError::new(
+                "AuthError",
+                format!(
+                    "Not logged in after {timeout} s. Finish logging in in the Wrapbook Chrome window, then run \
+                     `wrapbook-cli auth login` (or `auth status`) again."
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(3).min(limit.saturating_sub(started.elapsed()).max(Duration::from_millis(100))));
+    }
+    let browser = backend::cdp_version(Duration::from_secs(2)).map(|i| i["Browser"].clone()).unwrap_or(Value::Null);
+    let res = json!({"logged_in": true, "waited_s": started.elapsed().as_secs(), "browser": browser});
+    ctx.emit(&res, |_| println!("Logged in to Wrapbook."));
+    Ok(())
+}
+
+/// Errors that just mean "not logged in yet" while polling.
+fn is_not_yet(e: &WbError) -> bool {
+    matches!(e.kind, "AuthError" | "BrowserNotRunning")
 }
 
 /// Run one parsed command line.

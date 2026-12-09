@@ -288,6 +288,17 @@ fn cdp_and_login() {
 
 #[test]
 #[ignore = "live: needs the logged-in Wrapbook Chrome"]
+fn auth_login_already_logged_in() {
+    let home = TempDir::new();
+    let t = std::time::Instant::now();
+    let r = j(home.path(), &["auth", "login", "--timeout", "30"]);
+    assert_eq!(r["logged_in"], true);
+    assert_eq!(r["already"], true);
+    assert!(t.elapsed().as_secs() < 20, "should return immediately when already logged in");
+}
+
+#[test]
+#[ignore = "live: needs the logged-in Wrapbook Chrome"]
 fn projects() {
     let home = TempDir::new();
     let d = j(home.path(), &["project", "list", "--past"]);

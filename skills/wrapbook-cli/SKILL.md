@@ -21,10 +21,10 @@ meal penalties and pay; the CLI reads and reports them.
 ```bash
 wrapbook-cli auth status          # "Logged in to Wrapbook."
 ```
-- If it reports `BrowserNotRunning`, run `wrapbook-cli browser start`. On a headless server, pass `--display :N`
-  for the user's xrdp/VNC session.
-- If it reports `AuthError`, **the human must log in** in that Chrome window, including MFA. Never try to
-  automate the login, and never ask for their password or MFA code.
+- If it reports `BrowserNotRunning` or `AuthError`, run `wrapbook-cli auth login --no-wait` to open the Wrapbook
+  Chrome login window for the human (on a headless Linux server add `--display :N` for their xrdp/VNC session),
+  tell them to log in there including MFA, then run `wrapbook-cli auth login` to wait until they have.
+- **The human must do the login.** Never try to automate it, and never ask for their password or MFA code.
 
 ## Read (safe, use freely)
 ```bash

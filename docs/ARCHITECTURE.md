@@ -25,11 +25,12 @@ src/
   lib.rs                the library the binary and the tests use
   cdp.rs                synchronous Chrome DevTools Protocol client: attach to tabs (flatten sessions), buffered events, network idle
   backend.rs            Wrapbook (connection, get_html/get_bytes, status) and Tab (fill, select, check, click, upload, wait for response);
-                        Chrome discovery and `browser start`
+                        Chrome discovery per OS (chrome_candidates, WRAPBOOK_CHROME), per-OS profile dir, `browser start`,
+                        open_login_window (foreground window for `auth login`; the CLI never touches credentials)
   html.rs               BeautifulSoup-like layer over `scraper` (txt, lines, find/select, parent/next walks) so parsers read like the old ones
   ctx.rs                Ctx: --json/--dry-run, the session, the lazy Chrome connection, emit()/table/money helpers, the write gates
   session.rs            pinned project/timecard, staged day edits and settings, in session.json
-  cli.rs                clap tree: GROUPS (names + help), browser/auth/config, run(), run_matches()
+  cli.rs                clap tree: GROUPS (names + help), browser/auth (status, login: start Chrome, open window, poll status every 3 s)/config, run(), run_matches()
   repl.rs               interactive prompt
   error.rs              WbError (kind, message, usage flag -> exit code 2)
   commands/             clap command definitions and handlers; they call core/* and print through ctx.emit

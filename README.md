@@ -15,7 +15,7 @@ Every command can return JSON, so AI agents can use it too.
 
 ## How it works
 - Wrapbook's worker app is server-rendered Rails/Hotwire behind Cloudflare, and Auth0 asks for MFA on every new login, so a plain HTTP client can't hold a session.
-- Instead, `wrapbook-cli browser start` opens a **dedicated Chrome profile** with a local DevTools port (`127.0.0.1:9741`). You log in there once.
+- Instead, `wrapbook-cli auth login` opens a **dedicated Chrome profile** with a local DevTools port (`127.0.0.1:9741`). You log in there once.
 - The CLI is one Rust binary with a small built-in Chrome DevTools Protocol client that attaches to that Chrome:
   - **Reads** are same-origin `fetch()` calls made from inside the logged-in tab. Your password and MFA never pass through the CLI.
   - **Writes** fill Wrapbook's real form in a background tab, the way a person would. A **dry run**, the default, reads back exactly what would be submitted and closes the tab without saving.
@@ -32,10 +32,12 @@ You need Rust 1.88+ (edition 2024; the code uses let chains) and Google Chrome o
 
 ## Log in (once per Chrome session)
 ```bash
-wrapbook-cli browser start            # opens the Wrapbook Chrome window (use --display :N on a headless box with xrdp/VNC)
-# log in at app.wrapbook.com in that window, including MFA
+wrapbook-cli auth login               # opens the Wrapbook Chrome window, waits while you log in (incl. MFA)
 wrapbook-cli auth status              # → Logged in to Wrapbook.
 ```
+`auth login` starts the dedicated Chrome if needed (use `--display :N` on a headless Linux box with xrdp/VNC), opens a login window if one is needed, and returns once you're logged in (`--timeout SECS`, default 600; `--no-wait` just opens the window). It never reads or types your password or MFA code. It returns at once if you're already logged in.
+
+The lower-level option is `wrapbook-cli browser start` (just launches the Chrome); then log in at app.wrapbook.com in that window. Chrome is found on Linux, macOS and Windows; set `WRAPBOOK_CHROME` to use a specific executable.
 Keep that Chrome running. Wrapbook's session cookie lives only in the browser's memory. If Chrome restarts, log in again.
 
 ## Commands
