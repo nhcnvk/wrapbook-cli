@@ -46,12 +46,12 @@ again with apply/confirm=true after the user explicitly approves. Writes stay re
 owner has verified one real save on the server. Never compute pay yourself; report Wrapbook's \
 numbers. Onboarding, profile, bank and tax settings are read-only. Ids come from list_projects \
 (project_id) and project_timecards (timecard_id). If a tool reports that the session needs a login, \
-call `login`, tell the user to log in in the window it opens (password and MFA are typed by them, never \
-by you), then call `login_status`.";
+call `login`, tell the user to do what it says (log in in the window it opens, or run `wrapbook-cli auth login \
+--terminal` on the server; password and MFA are typed by them, never by you), then call `login_status`.";
 
 pub const LOGIN_HINT: &str = "\n[hint] The Wrapbook session on the server needs a login: call the `login` tool, \
 have the owner log in (including MFA) in the Wrapbook Chrome window it opens, then call `login_status`. \
-On the host the same is `wrapbook-cli auth login` (add `--display :N` for an xrdp/VNC session).";
+On the host the same is `wrapbook-cli auth login` (add `--display :N` for an xrdp/VNC session) or `wrapbook-cli auth login --terminal`.";
 
 // ── validation helpers (the Python server's _id / _date / _text) ──────────
 
@@ -569,7 +569,7 @@ pub fn all() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "login",
-            description: "Start the Wrapbook browser if needed and open its login window so the owner can log in (password and MFA are typed by them in that window; never ask for or pass a password or code). Then call login_status.",
+            description: "Help the owner log in to Wrapbook. With a display it opens the Wrapbook Chrome login window; otherwise it tells them to run `wrapbook-cli auth login --terminal` on the server. The owner types password and MFA code themselves; never ask for or pass a password or code. Then call login_status.",
             kind: Login,
             schema: none,
             plan: |_| Ok(Plan::Login),

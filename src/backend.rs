@@ -124,6 +124,39 @@ pub fn cdp_version(timeout: Duration) -> Option<Value> {
     cdp::http_get_json(&cdp_url(), "/json/version", timeout)
 }
 
+/// Merge `session.restore_on_startup = 1` ("Continue where you left off") into a Chrome `Preferences`
+/// JSON document. That setting makes Chrome restore session cookies, so a Wrapbook login survives
+/// closing and restarting the dedicated Chrome. Everything else in the file is kept.
+pub fn merge_restore_pref(existing: Option<&str>) -> Result<String> {
+    let mut v: Value = match existing.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => serde_json::from_str(t).map_err(|e| wb(format!("Chrome Preferences is not valid JSON: {e}")))?,
+        None => json!({}),
+    };
+    let root = v.as_object_mut().ok_or_else(|| wb("Chrome Preferences is not a JSON object"))?;
+    let session = root.entry("session").or_insert_with(|| json!({}));
+    if !session.is_object() {
+        *session = json!({});
+    }
+    session["restore_on_startup"] = json!(1);
+    Ok(serde_json::to_string(&v)?)
+}
+
+/// Write the session-restore preference into the profile. Call only while Chrome is not running
+/// (a running Chrome rewrites the file on exit).
+pub fn ensure_session_restore(profile: &std::path::Path) -> Result<()> {
+    let dir = profile.join("Default");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("Preferences");
+    let old = std::fs::read_to_string(&path).ok();
+    let new = merge_restore_pref(old.as_deref())?;
+    if old.as_deref() != Some(new.as_str()) {
+        let tmp = dir.join("Preferences.wrapbook-tmp");
+        std::fs::write(&tmp, new)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(())
+}
+
 /// Launch the dedicated Wrapbook Chrome with CDP, unless it's already up.
 pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> Result<Value> {
     if let Some(info) = cdp_version(Duration::from_secs(2)) {
@@ -133,11 +166,12 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
     let port = url.rsplit(':').next().unwrap_or("9741").trim_end_matches('/').to_string();
     let profile = profile_dir();
     std::fs::create_dir_all(&profile)?;
+    ensure_session_restore(&profile)?;
     let mut cmd = Command::new(find_chrome()?);
     cmd.arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--remote-debugging-port={port}"))
         .arg("--remote-debugging-address=127.0.0.1")
-        .args(["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--class=WrapbookChrome"]);
+        .args(["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--class=WrapbookChrome", "--restore-last-session"]);
     if headless {
         cmd.arg("--headless=new");
     } else {
@@ -320,6 +354,14 @@ impl Wrapbook {
         Ok(Wrapbook { cdp: Cdp::connect(ws)?, anchor: None })
     }
 
+    /// Connect to a Chrome at an explicit DevTools URL (tests with a throwaway Chrome).
+    pub fn connect_at(cdp_base: &str) -> Result<Wrapbook> {
+        let info = cdp::http_get_json(cdp_base, "/json/version", Duration::from_secs(2))
+            .ok_or_else(|| WbError::new("BrowserNotRunning", format!("No Chrome on {cdp_base}.")))?;
+        let ws = info["webSocketDebuggerUrl"].as_str().ok_or_else(|| wb("Chrome gave no DevTools websocket URL"))?;
+        Ok(Wrapbook { cdp: Cdp::connect(ws)?, anchor: None })
+    }
+
     // Reads ---------------------------------------------------------------
 
     /// A tab owned by this connection for same-origin reads (never a tab someone else may close).
@@ -405,15 +447,22 @@ impl Wrapbook {
     }
 
     pub fn tab_with_timeout(&mut self, path: &str, timeout: Duration) -> Result<Tab<'_>> {
+        let mut tab = self.tab_any(path, timeout)?;
+        if is_login_url(&tab.url()?) {
+            return Err(auth_err());
+        }
+        Ok(tab)
+    }
+
+    /// Like [`tab_with_timeout`](Self::tab_with_timeout) but accepts landing on a login page
+    /// (the terminal login drives that page). `path` may be a full URL.
+    pub fn tab_any(&mut self, path: &str, timeout: Duration) -> Result<Tab<'_>> {
         let t = open_target(&mut self.cdp)?;
         let tab = Tab { cdp: &mut self.cdp, target: t };
         let url = if path.starts_with("http") { path.to_string() } else { format!("{BASE}{path}") };
         navigate_in(tab.cdp, &tab.target.sid, &url, WaitUntil::Load, timeout)?;
         let mut tab = tab;
         tab.wait_network_idle(Duration::from_secs(8))?;
-        if is_login_url(&tab.url()?) {
-            return Err(auth_err());
-        }
         Ok(tab)
     }
 }

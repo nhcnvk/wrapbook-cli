@@ -100,3 +100,29 @@ fn browser_stop_when_not_running_is_a_noop() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["stopped"], false);
 }
+
+#[test]
+fn restore_pref_is_merged_without_losing_other_settings() {
+    use wrapbook_cli::backend::merge_restore_pref;
+    let fresh: serde_json::Value = serde_json::from_str(&merge_restore_pref(None).unwrap()).unwrap();
+    assert_eq!(fresh["session"]["restore_on_startup"], 1);
+
+    let old = r#"{"browser":{"x":1},"session":{"restore_on_startup":5,"startup_urls":["a"]}}"#;
+    let merged: serde_json::Value = serde_json::from_str(&merge_restore_pref(Some(old)).unwrap()).unwrap();
+    assert_eq!(merged["session"]["restore_on_startup"], 1);
+    assert_eq!(merged["session"]["startup_urls"][0], "a");
+    assert_eq!(merged["browser"]["x"], 1);
+
+    let weird: serde_json::Value = serde_json::from_str(&merge_restore_pref(Some(r#"{"session":3}"#)).unwrap()).unwrap();
+    assert_eq!(weird["session"]["restore_on_startup"], 1);
+    assert!(merge_restore_pref(Some("not json")).is_err());
+}
+
+#[test]
+fn ensure_session_restore_writes_the_profile() {
+    let d = tempfile::tempdir().unwrap();
+    wrapbook_cli::backend::ensure_session_restore(d.path()).unwrap();
+    wrapbook_cli::backend::ensure_session_restore(d.path()).unwrap();
+    let t = std::fs::read_to_string(d.path().join("Default/Preferences")).unwrap();
+    assert!(t.contains("\"restore_on_startup\":1"));
+}

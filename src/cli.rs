@@ -56,7 +56,7 @@ fn own_commands() -> Vec<(&'static str, Command)> {
                 .arg(Arg::new("display").long("display").help("X display for the window (default $DISPLAY or $WRAPBOOK_DISPLAY)")),
         ),
         ("browser", Command::new("status").about("Show whether the dedicated Chrome is reachable.")),
-        ("browser", Command::new("stop").about("Close the dedicated Chrome, which also logs you out of Wrapbook (log in again with `auth login`).")),
+        ("browser", Command::new("stop").about("Close the dedicated Chrome. Your Wrapbook login is kept and comes back at the next start (`auth logout` ends it).")),
         ("auth", Command::new("status").about("Check that the dedicated Chrome is logged in to Wrapbook.")),
         (
             "auth",
@@ -66,8 +66,14 @@ fn own_commands() -> Vec<(&'static str, Command)> {
                     .help("Seconds to wait for the login"))
                 .arg(Arg::new("display").long("display").help("X display for the window (default $DISPLAY or $WRAPBOOK_DISPLAY)"))
                 .arg(Arg::new("no-wait").long("no-wait").action(ArgAction::SetTrue)
-                    .help("Open the login window and return without waiting")),
+                    .help("Open the login window and return without waiting"))
+                .arg(Arg::new("terminal").long("terminal").action(ArgAction::SetTrue)
+                    .help("Log in by typing email, password and authenticator code in this terminal (for servers and SSH)"))
+                .arg(Arg::new("email").long("email").requires("terminal").help("Wrapbook email for --terminal (prompted if omitted)"))
+                .arg(Arg::new("no-remember").long("no-remember").action(ArgAction::SetTrue)
+                    .help("Don't tick \"remember this device\" / \"keep me signed in\"")),
         ),
+        ("auth", Command::new("logout").about("Log out of Wrapbook and Auth0 (ends the remembered login).")),
     ]
 }
 
@@ -144,7 +150,7 @@ fn run_own(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option<Resu
         ("browser", "stop") => (|| {
             let closed = backend::stop_browser()?;
             let data = json!({"stopped": closed, "was_running": closed, "cdp": backend::cdp_url()});
-            ctx.emit(&data, |d| println!("{}", if d["stopped"] == true { "Closed the Wrapbook Chrome. You're logged out; run `wrapbook-cli auth login` next time." } else { "The Wrapbook Chrome wasn't running." }));
+            ctx.emit(&data, |d| println!("{}", if d["stopped"] == true { "Closed the Wrapbook Chrome; your login is kept and comes back next start. To log out, run `auth logout`." } else { "The Wrapbook Chrome wasn't running." }));
             Ok(())
         })(),
         ("auth", "status") => (|| {
@@ -153,11 +159,26 @@ fn run_own(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option<Resu
             Ok(())
         })(),
         ("auth", "login") => auth_login(ctx, m),
+        ("auth", "logout") => (|| {
+            let res = crate::login::logout()?;
+            ctx.emit(&res, |r| println!("{}", if r["was_logged_in"] == true { "Logged out of Wrapbook." } else { "Wasn't logged in." }));
+            Ok(())
+        })(),
         _ => return None,
     })
 }
 
 fn auth_login(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
+    if arg_flag(m, "terminal") {
+        let mut creds = crate::login::terminal::TtyCreds::open(arg_str(m, "email").map(str::to_string))?;
+        let opts = crate::login::terminal::Opts {
+            timeout: Duration::from_secs(m.get_one::<u64>("timeout").copied().unwrap_or(600)),
+            remember: !arg_flag(m, "no-remember"),
+        };
+        let res = crate::login::terminal::login(&mut creds, arg_str(m, "display"), &opts)?;
+        ctx.emit(&res, |r| println!("{}", if r["already"] == true { "Already logged in to Wrapbook." } else { "Logged in to Wrapbook." }));
+        return Ok(());
+    }
     let timeout = m.get_one::<u64>("timeout").copied().unwrap_or(600);
     let no_wait = arg_flag(m, "no-wait");
     let started = Instant::now();

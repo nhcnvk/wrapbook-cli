@@ -21,12 +21,17 @@ meal penalties and pay; the CLI reads and reports them.
 ```bash
 wrapbook-cli auth status          # "Logged in to Wrapbook."
 ```
-- If it reports `BrowserNotRunning` or `AuthError`, run `wrapbook-cli auth login --no-wait` to open the Wrapbook
-  Chrome login window for the human (on a headless Linux server add `--display :N` for their xrdp/VNC session),
-  tell them to log in there including MFA, then run `wrapbook-cli auth login` to wait until they have.
-- When the user is done with Wrapbook for this session, run `wrapbook-cli browser stop` (closes the Chrome and ends the
-  login) unless they want it left open.
-- **The human must do the login.** Never try to automate it, and never ask for their password or MFA code.
+- If it reports `BrowserNotRunning` or `AuthError`, the human has to log in. Tell them to either run
+  `wrapbook-cli auth login --terminal` themselves in their own terminal (servers/SSH: they type email, password and
+  authenticator code there; Chrome needs a display, e.g. `--display :N`), or run `wrapbook-cli auth login` for the
+  Chrome window (you may run `auth login --no-wait` to open it for them). Afterwards check `wrapbook-cli auth status`.
+- The login is remembered (remembered device, cookies restored across Chrome restarts); how long is up to Wrapbook.
+  `wrapbook-cli browser stop` only closes Chrome and keeps the login; `wrapbook-cli auth logout` ends it. Only log
+  out when the user asks.
+- **The human must do the login.** Never ask for their password, email-code or authenticator code in chat, never pass
+  them as arguments, and never try to type them for them. Send them to `auth login --terminal` instead.
+- What the CLI does with credentials: typed into the user's terminal, passed only into Wrapbook's own login form in
+  their local Chrome, held in memory briefly, never stored or sent elsewhere.
 
 ## As an MCP server
 `wrapbook-cli mcp` exposes the same functions as 28 MCP tools (`claude mcp add wrapbook -- wrapbook-cli mcp`, or
@@ -34,8 +39,9 @@ wrapbook-cli auth status          # "Logged in to Wrapbook."
 `payments`, `paystub`, `earnings_summary`, `tax_documents`, `onboarding_status`, ... Writes: `fill_timecard`,
 `add_kit_fee`, `add_allowance`, `add_timecard_note`, `request_sick_leave`, `submit_timecard`; they are dry runs unless
 `apply=true` (`confirm=true` for submit), only after the user approved the dry run, and the same write gates apply.
-If a tool returns a `BrowserNotRunning` / `AuthError` result, call `login`, tell the user to log in (including MFA) in
-the window it opens, then call `login_status`. Never ask for or pass a password or code.
+If a tool returns a `BrowserNotRunning` / `AuthError` result, call `login`, tell the user to do what it says (log in in the
+window it opens, or run `wrapbook-cli auth login --terminal` on the server themselves), then call `login_status`.
+Never ask for or pass a password or code.
 
 ## Read (safe, use freely)
 ```bash

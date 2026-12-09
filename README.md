@@ -17,7 +17,7 @@ Every command can return JSON, so AI agents can use it too.
 - Wrapbook's worker app is server-rendered Rails/Hotwire behind Cloudflare, and Auth0 asks for MFA on every new login, so a plain HTTP client can't hold a session.
 - Instead, `wrapbook-cli auth login` opens a **dedicated Chrome profile** with a local DevTools port (`127.0.0.1:9741`). You log in there once.
 - The CLI is one Rust binary with a small built-in Chrome DevTools Protocol client that attaches to that Chrome:
-  - **Reads** are same-origin `fetch()` calls made from inside the logged-in tab. Your password and MFA never pass through the CLI.
+  - **Reads** are same-origin `fetch()` calls made from inside the logged-in tab. The password and MFA code are only typed into Wrapbook's own login page (by you in the window, or by `auth login --terminal` from your terminal).
   - **Writes** fill Wrapbook's real form in a background tab, the way a person would. A **dry run**, the default, reads back exactly what would be submitted and closes the tab without saving.
 
 More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -30,17 +30,23 @@ cargo install --git https://github.com/nhcnvk/wrapbook-cli
 ```
 You need Rust 1.88+ (edition 2024; the code uses let chains) and Google Chrome or Chromium. There's no Playwright, Python or libatomic dependency: the binary talks to Chrome directly.
 
-## Log in (once per session)
+## Log in
+Three ways, all ending in the same dedicated Chrome session:
 ```bash
-wrapbook-cli auth login               # opens the Wrapbook Chrome window, waits while you log in (incl. MFA)
+wrapbook-cli auth login               # laptop: opens the Wrapbook Chrome window, waits while you log in (incl. MFA)
+wrapbook-cli auth login --terminal    # servers / SSH: type email, password and authenticator code in this terminal
 wrapbook-cli auth status              # → Logged in to Wrapbook.
-# ... work ...
-wrapbook-cli browser stop             # closes that Chrome, which also logs you out
+wrapbook-cli auth logout              # ends the Wrapbook and Auth0 sessions
 ```
-`auth login` starts the dedicated Chrome if needed (use `--display :N` on a headless Linux box with xrdp/VNC), opens a login window if one is needed, and returns once you're logged in (`--timeout SECS`, default 600; `--no-wait` just opens the window). It never reads or types your password or MFA code. It returns at once if you're already logged in.
+- **Window** (`auth login`): starts the dedicated Chrome if needed (use `--display :N` on a headless Linux box with xrdp/VNC), opens a login window if one is needed, and returns once you're logged in (`--timeout SECS`, default 600; `--no-wait` just opens the window). You type everything in Chrome.
+- **Terminal** (`auth login --terminal [--email EMAIL] [--no-remember]`): prompts on your terminal for the email (unless `--email`), the password (hidden) and, when Wrapbook asks, the 6-digit code (hidden; up to 3 tries, 2 for the password). It drives Wrapbook's own Auth0 pages in the dedicated Chrome, including stepping past a biometrics prompt with "Try another method" and choosing the authenticator app. It needs a display for Chrome (Wrapbook's Cloudflare blocks headless): on a server start a virtual one, e.g. `Xvfb :99 &`, and pass `--display :99` (keep it running; Chrome closes with it). A captcha or an unrecognised screen stops with a message pointing you back to the window flow.
+- **Chat / MCP**: the `login` tool opens the window when the server has a display, otherwise it tells you to run `wrapbook-cli auth login --terminal` on that machine. Then the `login_status` tool confirms. Credentials are never accepted as tool arguments, so never paste them into chat.
 
-The lower-level option is `wrapbook-cli browser start` (just launches the Chrome); then log in at app.wrapbook.com in that window. Chrome is found on Linux, macOS and Windows; set `WRAPBOOK_CHROME` to use a specific executable.
-Wrapbook's session cookie lives only in that Chrome's memory, so the login lasts as long as the window stays open. `browser stop` closes it and ends the login; nothing is kept on disk between sessions beyond the Chrome profile itself.
+`auth login` returns at once if you're already logged in. The lower-level option is `wrapbook-cli browser start` (just launches the Chrome); then log in at app.wrapbook.com in that window. Chrome is found on Linux, macOS and Windows; set `WRAPBOOK_CHROME` to use a specific executable.
+
+**How long the login lasts.** By default the login ticks Wrapbook's "remember this device/browser" and "keep me signed in" options (`--no-remember` skips that), so Wrapbook remembers the device and later logins can skip the code. The dedicated Chrome profile is also set to "continue where you left off", so its session cookies are restored when Chrome restarts: `browser stop` closes Chrome but keeps you logged in. How long that lasts is decided by Wrapbook. `wrapbook-cli auth logout` ends it.
+
+**What the CLI does with your credentials.** They are typed into your terminal and passed only into Wrapbook's own login form in your local Chrome. They are held in memory briefly and wiped, and never stored, logged, or sent anywhere else (not in files, env vars, arguments or MCP tool calls).
 
 ## Commands
 Put `--json` before any command to get machine-readable output.
