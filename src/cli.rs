@@ -82,7 +82,8 @@ pub fn build() -> Command {
         .arg(Arg::new("json").long("json").action(ArgAction::SetTrue).global(true).help("Machine-readable JSON output"))
         .arg(Arg::new("dry-run").long("dry-run").action(ArgAction::SetTrue).global(true)
             .help("Don't save local session state and never write to Wrapbook"))
-        .subcommand(Command::new("repl").about("Interactive mode."));
+        .subcommand(Command::new("repl").about("Interactive mode."))
+        .subcommand(crate::mcp::command());
     for (name, about) in GROUPS {
         let mut g = Command::new(*name).about(*about).subcommand_required(true).arg_required_else_help(true);
         if *name == "debug" {
@@ -232,6 +233,9 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return e.exit_code();
         }
     };
+    if let Some(("mcp", m)) = matches.subcommand() {
+        return crate::mcp::run_cli(m);
+    }
     let session = Session::load(std::env::var_os("WRAPBOOK_CLI_SESSION").map(Into::into));
     let mut ctx = Ctx::new(matches.get_flag("json"), matches.get_flag("dry-run"), session);
     if matches.subcommand().is_none() {

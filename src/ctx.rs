@@ -7,18 +7,56 @@ use crate::error::{Result, WbError};
 use crate::session::Session;
 use clap::ArgMatches;
 use serde_json::Value;
+use std::cell::RefCell;
 
 pub struct Ctx {
     pub json: bool,
     pub dry_run: bool,
     pub repl: bool,
     pub session: Session,
+    /// Honour `WRAPBOOK_ALLOW_UNVERIFIED=1` in [`Ctx::require_writes`]. The MCP server turns this off,
+    /// so a remote caller can never be unlocked by an environment variable.
+    pub env_gate_override: bool,
+    /// Keep the Chrome connection across commands ([`Ctx::disconnect`] becomes a no-op). Used by the MCP server.
+    pub keep_connection: bool,
+    /// When set, [`Ctx::emit`] stores the JSON instead of printing it (in-process callers such as the MCP server).
+    captured: RefCell<Option<Vec<Value>>>,
     wb: Option<Wrapbook>,
 }
 
 impl Ctx {
     pub fn new(json: bool, dry_run: bool, session: Session) -> Ctx {
-        Ctx { json, dry_run, repl: false, session, wb: None }
+        Ctx {
+            json,
+            dry_run,
+            repl: false,
+            session,
+            env_gate_override: true,
+            keep_connection: false,
+            captured: RefCell::new(None),
+            wb: None,
+        }
+    }
+
+    /// Start capturing `emit` output instead of printing it. Implies JSON output.
+    pub fn capture_output(&mut self) {
+        self.json = true;
+        *self.captured.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Take what was emitted since [`Ctx::capture_output`] (or the last call).
+    pub fn take_captured(&self) -> Vec<Value> {
+        self.captured.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Hand an existing (warm) Chrome connection to this context.
+    pub fn set_wb(&mut self, wb: Option<Wrapbook>) {
+        self.wb = wb;
+    }
+
+    /// Take the Chrome connection back out, e.g. to keep it warm for the next command.
+    pub fn take_wb(&mut self) -> Option<Wrapbook> {
+        self.wb.take()
     }
 
     /// The Chrome connection, opened on first use and reused for the rest of the command.
@@ -31,12 +69,16 @@ impl Ctx {
 
     /// Close the Chrome connection (and its tabs). Called after each command.
     pub fn disconnect(&mut self) {
-        self.wb = None;
+        if !self.keep_connection {
+            self.wb = None;
+        }
     }
 
     /// Print `data` as JSON with `--json`, otherwise call `human` (or print JSON if there's none).
     pub fn emit(&self, data: &Value, human: impl FnOnce(&Value)) {
-        if self.json {
+        if let Some(buf) = self.captured.borrow_mut().as_mut() {
+            buf.push(data.clone());
+        } else if self.json {
             println!("{}", pretty(data));
         } else {
             human(data);
@@ -51,7 +93,7 @@ impl Ctx {
     /// Refuse real writes until enabled. Saves need writes_verified (in this session or the default session file, read only); anything that sends something to
     /// the production (timecard submit, agent requests) also needs submit_verified.
     pub fn require_writes(&self, what: &str, submit: bool) -> Result<()> {
-        if std::env::var("WRAPBOOK_ALLOW_UNVERIFIED").as_deref() == Ok("1") {
+        if self.env_gate_override && std::env::var("WRAPBOOK_ALLOW_UNVERIFIED").as_deref() == Ok("1") {
             return Ok(());
         }
         if !self.session.config_true("writes_verified") && !self.session.default_config_true("writes_verified") {

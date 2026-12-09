@@ -32,6 +32,11 @@ src/
   session.rs            pinned project/timecard, staged day edits and settings, in session.json
   cli.rs                clap tree: GROUPS (names + help), browser/auth (status, login: start Chrome, open window, poll status every 3 s)/config, run(), run_matches()
   repl.rs               interactive prompt
+  mcp/                  `wrapbook-cli mcp`: MCP server (rmcp) over stdio or streamable HTTP
+    mod.rs              clap `mcp` command, ServerHandler, transports, error -> {"error","message"} results
+    tools.rs            the 28 tools: names, descriptions, JSON schemas, argument validation -> Plan (no I/O)
+    runner.rs           runs a Plan's command lines in-process against one warm Wrapbook connection
+  login/mod.rs          login_status / login (start Chrome, open the login window); the seam for a future login link
   error.rs              WbError (kind, message, usage flag -> exit code 2)
   commands/             clap command definitions and handlers; they call core/* and print through ctx.emit
     mod.rs              MODULES: the (commands, dispatch) pair of each module
@@ -45,7 +50,7 @@ src/
     kit.rs allowances.rs   kit/box fee and other allowance validation, form parsers, views
     writes.rs           the form-filling write paths: timecard save, kit fee, submit discovery, new week
     projects.rs status.rs documents.rs earnings.rs account.rs invoices.rs invites.rs onboarding.rs importers.rs
-tests/                  offline tests on synthetic fixtures, plus live.rs (see TESTING.md)
+tests/                  offline tests (mcp.rs drives the server over stdio) on synthetic fixtures, plus live.rs (see TESTING.md)
 tools/                  parity tooling against the Python version (see TESTING.md)
 skills/wrapbook-cli/    agent skill
 ```
@@ -83,6 +88,18 @@ Day-rate deals keep a day's time inputs disabled, so `timecard save` marks the d
 | Account | `/u/worker`, `/user`, `/user/subscriptions`, `/u/files/uploads` |
 | Sick leave | `/u/worker/paid-time-off`; request form `/u/projects/<pid>/paid-time-off/new` → POST `/u/projects/<pid>/paid-time-off` |
 | Agent | `/u/projects/<pid>/representation_request/new` → POST `representation_request[agent_email]` |
+
+## MCP server
+`wrapbook-cli mcp` is a second front end on the same commands, not a second implementation (`src/mcp/`).
+
+- **Tools -> command lines.** `tools::all()` is the catalogue. A tool's `plan` function validates its arguments (the `_id` / `_date` / `_text` rules of the original Python connector) and returns a `Plan`: a list of ordinary CLI command lines such as `["timecard", "show", "9", "--project", "7"]`, a mode, and a timeout. Planning does no I/O, so `tests/mcp.rs` can check that every plan parses with the real clap tree (`cli::build()`).
+- **In-process execution.** `Runner::run_steps` parses each line with `cli::build()` and dispatches it through `cli::run_matches`, exactly like `main`. `Ctx` has three small hooks for this: `capture_output()` makes `emit` store the JSON instead of printing it, `keep_connection` stops `disconnect()` from closing Chrome after each command, and `env_gate_override = false` makes the write gate ignore `WRAPBOOK_ALLOW_UNVERIFIED`. The result of a tool is the last emitted JSON value, i.e. what `--json` prints.
+- **Warm connection.** The `Runner` owns one `Option<Wrapbook>` behind a mutex (so browser work is serialised, across HTTP sessions too). Before each call it pings the anchor tab; a dead connection is dropped and rebuilt. A read that still fails with a non-login, non-usage error is retried once on a fresh connection; writes are never retried. Tool calls run in `spawn_blocking` because the CLI core is synchronous; the async side only adds a per-tool timeout.
+- **Reads vs writes.** Reads run with `dry_run = true` (the global `--dry-run`). Writes run with it off, so a command's own `--apply` / `--confirm` takes effect, but the `Session` is a throwaway: it is loaded from a path nothing creates and never saved, so nothing staged or pinned leaks in or out. The write gates still read `writes_verified` / `submit_verified` from the default session file via `Session::default_config_true`, read only. `fill_timecard` is the same step list as the CLI: `timecard set-day` / `clear-day` per day (staging, with `--rate`), then `timecard save [--apply]`, all in one throwaway session; it stops at the first error.
+- **Errors.** A `WbError` becomes `{"error": kind, "message": ...}` as a tool result with `isError: true`. `AuthError` / `BrowserNotRunning` get a hint to call `login` or run `wrapbook-cli auth login`. Only an unknown tool name is a protocol error. Output longer than 60,000 bytes is cut with `[truncated]`.
+- **stdio safety.** On Unix the protocol writes to a private duplicate of stdout, and fd 1 is pointed at stderr, so a stray `println!` in command code cannot corrupt the stream.
+- **HTTP.** `rmcp`'s `StreamableHttpService` is mounted under `--path` in an `axum` router and bound to exactly the `--http` address. `Host` validation is on (loopback names plus the bind address plus `--allowed-host`). The path is never logged.
+- **Login.** `login` and `login_status` live in `src/login/`. They take no arguments and never see credentials: the person logs in, MFA included, in the Chrome window. `login::start` is the single place that decides how the person reaches the login page, so a one-time login link can replace it without touching the tool plumbing.
 
 ## Local state
 `src/session.rs` stores the pinned project and timecard, staged day edits and settings in `~/.config/wrapbook-cli/session.json` (override with `WRAPBOOK_CLI_HOME` / `WRAPBOOK_CLI_SESSION`). The file is mode 0600 and flock-protected. One-shot commands auto-save it, and `--dry-run` skips the save.

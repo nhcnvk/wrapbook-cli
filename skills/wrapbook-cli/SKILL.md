@@ -28,6 +28,15 @@ wrapbook-cli auth status          # "Logged in to Wrapbook."
   login) unless they want it left open.
 - **The human must do the login.** Never try to automate it, and never ask for their password or MFA code.
 
+## As an MCP server
+`wrapbook-cli mcp` exposes the same functions as 28 MCP tools (`claude mcp add wrapbook -- wrapbook-cli mcp`, or
+`--http ADDR [--path /secret/mcp]` for a hosted connector). Reads: `list_projects`, `project_timecards`, `timecard`,
+`payments`, `paystub`, `earnings_summary`, `tax_documents`, `onboarding_status`, ... Writes: `fill_timecard`,
+`add_kit_fee`, `add_allowance`, `add_timecard_note`, `request_sick_leave`, `submit_timecard`; they are dry runs unless
+`apply=true` (`confirm=true` for submit), only after the user approved the dry run, and the same write gates apply.
+If a tool returns a `BrowserNotRunning` / `AuthError` result, call `login`, tell the user to log in (including MFA) in
+the window it opens, then call `login_status`. Never ask for or pass a password or code.
+
 ## Read (safe, use freely)
 ```bash
 W="wrapbook-cli --json"

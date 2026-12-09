@@ -10,5 +10,7 @@ pub mod commands;
 pub mod core;
 pub mod ctx;
 pub mod html;
+pub mod login;
+pub mod mcp;
 pub mod repl;
 pub mod session;

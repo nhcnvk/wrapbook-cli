@@ -145,6 +145,40 @@ wrapbook-cli import crewcall-xero "Invoice.csv"                                 
 
 Run `wrapbook-cli` with no arguments to start an interactive REPL.
 
+## MCP server
+`wrapbook-cli mcp` runs an [MCP](https://modelcontextprotocol.io) server, so Claude (Code, Desktop, or a hosted connector) can use Wrapbook through the same code and the same safety gates as the CLI. It exposes 28 tools: 20 read tools (`list_projects`, `timecard`, `payments`, `paystub`, `earnings_summary`, `tax_documents`, `onboarding_status`, ...), 6 write tools (`fill_timecard`, `add_kit_fee`, `add_allowance`, `add_timecard_note`, `request_sick_leave`, `submit_timecard`) and 2 login tools (`login`, `login_status`).
+
+- Reads can never write. Write tools are **dry runs** unless called with `apply=true` (`confirm=true` for `submit_timecard`), and even then the write gates (`writes_verified`, `submit_verified`) apply. The gates are read from the default session file, which the server never writes; `WRAPBOOK_ALLOW_UNVERIFIED` is ignored over MCP.
+- Every write runs in a throwaway in-memory session, so your own staged edits and pinned project are never touched.
+- Results are the same JSON as `--json`. Errors are tool results shaped `{"error", "message"}` (not protocol errors), with a hint to call `login` when the browser or the login is the problem.
+- The server keeps one connection to the Wrapbook Chrome warm between calls and reconnects if it drops. Browser work is serialised.
+- `login` starts the Chrome if needed and opens the login window (honours `WRAPBOOK_DISPLAY`); `login_status` says whether it is running and logged in. The password and MFA code are typed by the person in that window, never passed to a tool.
+
+**Claude Code** (stdio):
+```bash
+claude mcp add wrapbook -- wrapbook-cli mcp
+```
+
+**Claude Desktop**, in `claude_desktop_config.json`:
+```json
+{
+  "mcpServers": {
+    "wrapbook": {
+      "command": "wrapbook-cli",
+      "args": ["mcp"],
+      "env": { "WRAPBOOK_DISPLAY": ":10" }
+    }
+  }
+}
+```
+Use the full path to the binary if it isn't on the PATH Claude Desktop sees. `WRAPBOOK_DISPLAY` is only needed on a Linux host where the login window must open on a particular X display.
+
+**HTTP** (for a gateway or another machine's client):
+```bash
+wrapbook-cli mcp --http 127.0.0.1:8947 --path /some-long-random-secret/mcp
+```
+This serves MCP's streamable HTTP transport on exactly the address you give (a bare port means `127.0.0.1`; nothing else is bound). There is no authentication of its own: keep it on localhost or a private network and put an authenticating proxy in front, and treat `--path` as a secret. Requests whose `Host` header isn't `localhost`, `127.0.0.1`, `::1` or the bind address get a 403; add others, such as the name a container uses to reach the host, with `--allowed-host host.docker.internal:8947` (repeatable).
+
 ## Safety model
 - `set-day`, `copy-day`, `clear-day` and `import --stage` only change local state, stored in `~/.config/wrapbook-cli/session.json` (override the directory with `WRAPBOOK_CLI_HOME`, the file with `WRAPBOOK_CLI_SESSION`).
 - Every command that writes to Wrapbook is a **dry run** unless you pass `--apply`, and `timecard submit` needs `--confirm`. The global `--dry-run` flag overrides both.
@@ -168,6 +202,7 @@ Errors come back as `{"error": "...", "message": "..."}` with a non-zero exit. E
 ```bash
 cargo test                                                      # offline: synthetic fixtures, no browser
 cargo test --test live -- --ignored --test-threads=1            # live: your logged-in account, dry runs only, never saves
+cargo test --test mcp -- --ignored                              # live MCP check over stdio: list_projects + login_status (read-only)
 ```
 Live tests find their targets on your own account: a draft timecard, paid timecards, a kit fee and so on. Override any of them with `WRAPBOOK_TEST_*` variables (listed at the top of `tests/live.rs`). Every dry-run test re-reads the draft afterwards and asserts nothing changed. They never pass `--apply` or `--confirm`, and they use a fresh temp dir as the CLI's state. See [docs/TESTING.md](docs/TESTING.md).
 

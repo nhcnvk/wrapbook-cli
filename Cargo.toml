@@ -12,6 +12,7 @@ name = "wrapbook-cli"
 path = "src/main.rs"
 
 [dependencies]
+axum = "0.8.9"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4.6", features = ["cargo", "env", "wrap_help"] }
@@ -19,13 +20,20 @@ csv = "1.4"
 ego-tree = "0.11"
 libc = "0.2"
 regex = "1.13"
+rmcp = { version = "3.13.0", features = ["server", "transport-io", "transport-streamable-http-server", "macros"] }
 rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
+schemars = "1.2.3"
 scraper = "0.29"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 shell-words = "1.1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "net", "signal", "io-std", "time", "fs"] }
+tokio-util = "0.7.20"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 url = "2.5"
 
 [profile.release]
 strip = true
 lto = "thin"
+
+[dev-dependencies]
+tempfile = "3.27.0"
