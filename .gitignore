@@ -22,3 +22,4 @@ RUST_PORT_PROGRESS.md
 # Added by cargo
 
 /target
+.claude/
