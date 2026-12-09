@@ -177,7 +177,7 @@ claude mcp add wrapbook -- wrapbook-cli mcp
   }
 }
 ```
-Use the full path to the binary if it isn't on the PATH Claude Desktop sees. `WRAPBOOK_DISPLAY` is only needed on a Linux host where the login window must open on a particular X display.
+Use the full path to the binary if it isn't on the PATH Claude Desktop sees. `WRAPBOOK_DISPLAY` is only needed on a Linux host where the login window must open on a particular X display. If that display has its own X auth file (a VNC server started with `-auth`), also set `WRAPBOOK_XAUTHORITY` to it; it is used only for that display, so your desktop session's `XAUTHORITY` stays untouched.
 
 **HTTP** (for a gateway or another machine's client):
 ```bash

@@ -179,8 +179,15 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
             .map(str::to_string)
             .or_else(|| std::env::var("DISPLAY").ok().filter(|s| !s.is_empty()))
             .or_else(|| std::env::var("WRAPBOOK_DISPLAY").ok().filter(|s| !s.is_empty()));
+        let wb_display = std::env::var("WRAPBOOK_DISPLAY").ok().filter(|s| !s.is_empty());
+        let wb_xauth = std::env::var_os("WRAPBOOK_XAUTHORITY").filter(|s| !s.is_empty());
         match disp {
             Some(d) => {
+                // WRAPBOOK_XAUTHORITY goes with WRAPBOOK_DISPLAY (e.g. a VNC display with its own
+                // auth file) and is only used when Chrome lands on that display.
+                if let (Some(x), true) = (&wb_xauth, wb_display.as_deref() == Some(d.as_str())) {
+                    cmd.env("XAUTHORITY", x);
+                }
                 cmd.env("DISPLAY", d);
             }
             None if cfg!(target_os = "linux") => {
