@@ -765,7 +765,8 @@ fn onboarding_status(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
                 .collect(),
         );
         for p in arr(&d["projects"]).iter().filter(|p| p["complete"] != true) {
-            println!("\nFinish {} in Wrapbook: {}", pystr(&p["project"]), pystr(&p["finish_url"]));
+            let step = p["wizard_step"].as_str().filter(|s| !s.is_empty()).map(|s| format!(" (wizard step: {s})")).unwrap_or_default();
+            println!("\nFinish {} in Wrapbook: {}{step}", pystr(&p["project"]), pystr(&p["finish_url"]));
         }
     });
     Ok(())

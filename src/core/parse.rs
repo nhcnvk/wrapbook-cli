@@ -52,7 +52,7 @@ pub fn parse_projects(html: &str) -> Value {
     let doc = h::soup(html);
     let mut current: Vec<Value> = vec![];
     for card in h::doc_select(&doc, "div.card-next") {
-        let Some(link) = h::find_attr_re(card, "a", "href", re!(r"^/u/projects/\d+/details")) else { continue };
+        let Some(link) = h::find_attr_re(card, "a", "href", re!(r"^/u/projects/\d+/(details|onboard)")) else { continue };
         let mut dates: Option<String> = None;
         let mut deal: Option<String> = None;
         let mut rate: Option<String> = None;
@@ -591,12 +591,28 @@ pub fn parse_onboarding_flags(html: &str) -> Value {
     let doc = h::parse(html);
     let mut out = Map::new();
     for card in h::doc_select(&doc, "div.card-next") {
-        let Some(link) = h::find_attr_re(card, "a", "href", re!(r"^/u/projects/\d+/details")) else { continue };
+        let Some(link) = h::find_attr_re(card, "a", "href", re!(r"^/u/projects/\d+/(details|onboard)")) else { continue };
         let tip = h::select_one(card, ".card-next__body [data-tippy-content]");
         let key = h::id_from(h::attr_or(link, "href"), "projects").map(|i| i.to_string()).unwrap_or_else(|| "null".into());
         out.insert(key, tip.map(|t| ov(h::attr(t, "data-tippy-content"))).unwrap_or(Value::Null));
     }
     Value::Object(out)
+}
+
+/// Ids of the projects whose card on `/u/projects` links `/u/projects/<id>/onboard` (an open onboarding wizard).
+pub fn parse_onboard_links(html: &str) -> Vec<i64> {
+    let doc = h::parse(html);
+    let mut out: Vec<i64> = vec![];
+    for card in h::doc_select(&doc, "div.card-next") {
+        for a in h::find_all_attr_re(card, "a", "href", re!(r"^/u/projects/\d+/onboard")) {
+            if let Some(id) = h::id_from(h::attr_or(a, "href"), "projects") {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `/u/worker` -> {"items": {...}, "ssn_on_file": bool}

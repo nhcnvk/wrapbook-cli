@@ -40,7 +40,8 @@ $W tax list                          # withholding forms + year-end W-2/1099 ids
 $W onboarding status                 # per project: onboarding, I-9, pending signatures, finish_url
 $W docs list <pid>
 $W invite list                       # project invites waiting for the user
-$W onboarding flow <wizard_id>       # steps and current page of an onboarding wizard
+$W onboarding flow <wizard_id>       # steps, current page and items (kind/status/optional) of an onboarding wizard
+$W onboarding docs <wizard_id> -o DIR   # save the PDFs of the documents to sign (GET only; may mark them viewed in Wrapbook)
 $W sick-leave show
 $W notes list <sid> --project <pid>
 $W allowance list <sid> --project <pid>
@@ -84,7 +85,8 @@ The dry run says so (`worked_day_only`), so don't promise the user that start/en
 3. Times accept `07:00`, `7am`, `7:30pm`, `19:30` or `7.5`. A meal is a range (`13:00-13:30`): at most 2 per day,
    and each must fall inside the shift. Overnight wraps produce a warning; ask the user to check them in Wrapbook.
 4. Onboarding, profile, bank, tax-withholding and notification settings are **read-only**. Never e-sign
-   documents, fill an I-9 or W-4, or tick an attestation. Give the user the `finish_url` from `onboarding status`.
+   documents, fill an I-9, W-4, DE 4 or W-9, or tick an attestation. Give the user the `finish_url` from `onboarding status`
+   (the wizard URL when `wizard_id` is present). `onboarding docs` only downloads the PDFs so they can be read and summarised.
    The only onboarding write is `onboarding confirm-details --apply`: it submits step 1 as Wrapbook pre-filled it,
    changes no field, and refuses when Wrapbook requires the worker's own certification checkbox. If it refuses, tell
    the user to tick it themselves. Run it only after showing the dry run and getting an explicit OK.

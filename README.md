@@ -104,12 +104,15 @@ wrapbook-cli tax download --kind withholding -o tax/
 wrapbook-cli onboarding status                # per project: onboarding state, I-9, unsigned documents; account to-dos
 wrapbook-cli invite list                      # project invites waiting for you
 wrapbook-cli invite accept <token|name>       # preview; --apply accepts the invite
-wrapbook-cli onboarding flow <wizard_id>      # where an onboarding wizard is: steps, current page
+wrapbook-cli onboarding flow <wizard_id>      # where an onboarding wizard is: steps, current page, and a table of the step's items
+wrapbook-cli onboarding docs <wizard_id> [-o DIR]   # download the PDFs of the documents to sign (GETs only)
 wrapbook-cli onboarding confirm-details <wizard_id> [--apply]   # step 1 (personal details) exactly as pre-filled
 wrapbook-cli docs list <project_id> | docs download <project_id> -o docs/
 wrapbook-cli account show | account notifications | account support-files   # SSN/bank last 4 only
 ```
 Completing onboarding (e-signing, the I-9, W-4 flows) stays in Wrapbook on purpose, because those are legal attestations. `onboarding status` prints the link for anything still pending.
+
+`onboarding status` also reports `wizard_id`, `wizard_step` and `wizard_url` for a project that still has an open onboarding wizard (found through the "Complete onboarding" link on its project card), and uses the wizard URL as `finish_url`. `onboarding flow` lists the Startwork items as `{title, subtitle, kind, optional, status, href, requirement_id}`: `kind` is `federal_withholding`, `state_withholding`, `w9`, `i9`, `sign_document` or `other`; `status` is `done` (Wrapbook shows a check icon), `pending` (any other icon) or null. `onboarding docs` saves each document to sign as `<title>.pdf` so you can read it before signing in Wrapbook. It only issues GET requests, but opening a document page may mark it viewed in Wrapbook.
 
 `onboarding confirm-details` is the one onboarding step the CLI can take. It submits step 1 only, with the fields as Wrapbook pre-filled them, and never edits a field. When Wrapbook requires the worker's own certification checkbox, it refuses and tells you to tick it yourself. It never ticks attestations or e-signs.
 

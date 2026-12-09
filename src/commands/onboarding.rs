@@ -2,7 +2,7 @@
 //! Port of wrapbook_cli/core/onboarding_flow.py. Never fills, changes or e-signs anything.
 
 use crate::core::onboarding as ob;
-use crate::ctx::{Ctx, arg_flag, arg_i64, pystr};
+use crate::ctx::{Ctx, arg_flag, arg_i64, arg_str, pystr, table};
 use crate::error::Result;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::Value;
@@ -14,6 +14,19 @@ pub fn commands() -> Vec<(&'static str, Command)> {
             Command::new("flow")
                 .about("Where an onboarding wizard is: its steps and the current page.")
                 .arg(Arg::new("wizard_id").required(true).value_parser(value_parser!(i64))),
+        ),
+        (
+            "onboarding",
+            Command::new("docs")
+                .about("Download the PDFs of the documents to sign on the wizard's Startwork step. Read-only: GETs only, never signs or ticks. Opening a document page may mark it viewed in Wrapbook.")
+                .arg(Arg::new("wizard_id").required(true).value_parser(value_parser!(i64)))
+                .arg(
+                    Arg::new("out")
+                        .short('o')
+                        .long("out")
+                        .default_value("wrapbook-onboarding-docs")
+                        .help("Output directory"),
+                ),
         ),
         (
             "onboarding",
@@ -33,6 +46,7 @@ pub fn commands() -> Vec<(&'static str, Command)> {
 pub fn dispatch(ctx: &mut Ctx, group: &str, sub: &str, m: &ArgMatches) -> Option<Result<()>> {
     Some(match (group, sub) {
         ("onboarding", "flow") => flow(ctx, m),
+        ("onboarding", "docs") => docs(ctx, m),
         ("onboarding", "confirm-details") => confirm(ctx, m),
         _ => return None,
     })
@@ -51,9 +65,42 @@ fn flow(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
             }
             _ => println!("  (no steps listed)"),
         }
+        let items = d["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        if !items.is_empty() {
+            println!();
+            let rows = items
+                .iter()
+                .map(|i| {
+                    vec![
+                        pystr(&i["title"]),
+                        pystr(&i["kind"]),
+                        if i["optional"] == Value::Bool(true) { "optional".into() } else { "required".into() },
+                        i["status"].as_str().unwrap_or("-").to_string(),
+                        pystr(&i["subtitle"]),
+                    ]
+                })
+                .collect();
+            table(&["Item", "Kind", "", "Status", "Note"], rows);
+        }
         let text = d["text"].as_str().unwrap_or("");
         if !text.is_empty() {
             println!("\n{text}");
+        }
+    });
+    Ok(())
+}
+
+fn docs(ctx: &mut Ctx, m: &ArgMatches) -> Result<()> {
+    let wid = arg_i64(m, "wizard_id").unwrap_or(0);
+    let out = arg_str(m, "out").unwrap_or("wrapbook-onboarding-docs").to_string();
+    let data = ob::download_docs(ctx.wb()?, wid, &out)?;
+    ctx.emit(&data, |d| {
+        let rows = d.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        if rows.is_empty() {
+            println!("No documents to sign on the wizard's current step (open the Startwork step first).");
+        }
+        for f in rows {
+            println!("Saved {} ({} bytes): {}", pystr(&f["title"]), pystr(&f["bytes"]), pystr(&f["path"]));
         }
     });
     Ok(())

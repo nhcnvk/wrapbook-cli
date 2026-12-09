@@ -67,6 +67,8 @@ Every command that writes to Wrapbook follows the same flow:
 
 Day-rate deals keep a day's time inputs disabled, so `timecard save` marks the day worked (Wrapbook's own checkbox handler) and lists the date in `worked_day_only` instead of sending times. `onboarding confirm-details` follows the same flow, but refuses when Next stays disabled because the worker's certification checkbox is unticked. It never ticks it.
 
+`onboarding status` detects an open wizard from the `/u/projects/<pid>/onboard` link on the project card (only those projects are probed) and follows the redirect with a GET to learn the wizard id and step. `onboarding flow` parses the Startwork `documents-card` links (`core/onboarding.rs::parse_items`; a `check` icon means done, another icon means pending). `onboarding docs` GETs each acknowledgement page, reads the `data-file` attribute and downloads the PDF with `get_bytes`. It never posts, clicks, signs or ticks anything; opening a document page may mark it viewed in Wrapbook.
+
 ## Wrapbook worker routes used (all under `/u`)
 | Area | Route (GET unless noted) |
 |---|---|

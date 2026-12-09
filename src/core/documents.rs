@@ -159,12 +159,15 @@ pub fn onboarding_status(wb: &mut Wrapbook, project_id: Option<i64>) -> Result<V
             names.push((p["id"].clone(), p["name"].clone()));
         }
     }
+    let onboard_ids = parse::parse_onboard_links(&projects_html);
     let ids: Vec<i64> = match project_id.filter(|p| *p != 0) {
         Some(p) => vec![p],
         None => flags.keys().filter_map(|k| k.parse::<i64>().ok()).collect(),
     };
     let mut out_projects: Vec<Value> = vec![];
     for pid in ids {
+        // Only projects whose card links /onboard have an open wizard; don't probe the others.
+        let wizard = if onboard_ids.contains(&pid) { crate::core::onboarding::resolve_wizard(wb, pid)? } else { None };
         let docs = project_documents(wb, pid)?;
         let startwork = docs["startwork"].as_array().cloned().unwrap_or_default();
         let pending: Vec<Value> = startwork
@@ -176,12 +179,19 @@ pub fn onboarding_status(wb: &mut Wrapbook, project_id: Option<i64>) -> Result<V
         let state = flags.get(&pid.to_string()).cloned().unwrap_or(Value::Null);
         let name = names.iter().rev().find(|(i, _)| i.as_i64() == Some(pid)).map(|(_, n)| n.clone()).unwrap_or(Value::Null);
         let complete = state.as_str().unwrap_or("").to_lowercase() == "onboarding complete" && pending.is_empty();
-        out_projects.push(json!({
+        let mut proj = json!({
             "project_id": pid, "project": name, "onboarding": state,
             "complete": complete,
             "i9": i9, "startwork": startwork, "pending_signatures": pending,
             "finish_url": format!("https://app.wrapbook.com/u/projects/{pid}/details"),
-        }));
+        });
+        if let Some((wid, step, url)) = wizard {
+            proj["wizard_id"] = json!(wid);
+            proj["wizard_step"] = json!(step);
+            proj["finish_url"] = json!(url);
+            proj["wizard_url"] = json!(url);
+        }
+        out_projects.push(proj);
     }
     let todo = re(r"(?i)to be completed|required|missing|not (yet )?added");
     let account = profile["items"].as_object().cloned().unwrap_or_default();

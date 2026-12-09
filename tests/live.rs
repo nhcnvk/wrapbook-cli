@@ -17,6 +17,7 @@
 //!   WRAPBOOK_TEST_ALLOWANCES    "pid/sid"            a timecard with several allowances
 //!   WRAPBOOK_TEST_CONTRACTOR    pid                  an "Invoice based payment" project
 //!   WRAPBOOK_TEST_EMPLOYEE      pid                  an employee project
+//!   WRAPBOOK_TEST_WIZARD        wizard id            an open onboarding wizard (default: found via `onboarding status`)
 //! Nothing account-specific lives in this file, and tests never print payload values.
 
 use chrono::{Duration, NaiveDate};
@@ -485,6 +486,36 @@ fn onboarding_and_docs() {
     assert!(!saved.is_empty(), "no start paperwork PDFs on the draft's project");
     assert!(saved.iter().all(|f| is_pdf(Path::new(s(&f["path"])))));
     assert!(j(home.path(), &["docs", "list", &id(pid)])["startwork"].is_array());
+}
+
+#[test]
+#[ignore = "live: needs the logged-in Wrapbook Chrome"]
+fn onboarding_wizard_flow_and_docs() {
+    let home = TempDir::new();
+    let wid = match std::env::var("WRAPBOOK_TEST_WIZARD").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
+        Some(w) => w,
+        None => {
+            let d = j(home.path(), &["onboarding", "status"]);
+            arr(&d["projects"], "projects")
+                .iter()
+                .find_map(|p| p["wizard_id"].as_i64())
+                .expect("No open onboarding wizard found (set WRAPBOOK_TEST_WIZARD=wizard_id)")
+        }
+    };
+    let flow = j(home.path(), &["onboarding", "flow", &id(wid)]);
+    assert!(s(&flow["at"]).contains("/u/worker-onboarding/w/"));
+    let items = arr(&flow["items"], "items");
+    for it in items {
+        assert!(!s(&it["title"]).is_empty() && !s(&it["href"]).is_empty() && !s(&it["kind"]).is_empty());
+        assert!(matches!(it["status"].as_str(), Some("pending" | "done") | None));
+    }
+    // Read-only download of the documents to sign (only when the wizard is on the Startwork step).
+    let out = home.join("docs");
+    let saved = j(home.path(), &["onboarding", "docs", &id(wid), "-o", out.to_str().unwrap()]);
+    let n_sign = items.iter().filter(|i| s(&i["kind"]) == "sign_document").count();
+    let saved = arr(&saved, "saved");
+    assert_eq!(saved.len(), n_sign);
+    assert!(saved.iter().all(|f| is_pdf(Path::new(s(&f["path"])))));
 }
 
 #[test]
