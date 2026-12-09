@@ -1,0 +1,29 @@
+[package]
+name = "wrapbook-cli"
+version = "2.0.0"
+edition = "2024"
+description = "Worker-side CLI for Wrapbook: timecards, kit/box fees, allowances, pay, tax documents. Drives your own logged-in Wrapbook session in Chrome."
+publish = false
+
+[[bin]]
+name = "wrapbook-cli"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+clap = { version = "4.6", features = ["cargo", "env", "wrap_help"] }
+csv = "1.4"
+ego-tree = "0.11"
+libc = "0.2"
+regex = "1.13"
+rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
+scraper = "0.29"
+serde_json = { version = "1.0", features = ["preserve_order"] }
+shell-words = "1.1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+url = "2.5"
+
+[profile.release]
+strip = true
+lto = "thin"
