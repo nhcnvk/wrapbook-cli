@@ -29,13 +29,12 @@ impl Session {
             Value::Object(m) => m,
             _ => unreachable!(),
         };
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(if text.trim().is_empty() { "{}" } else { &text }) {
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(Value::Object(m)) = serde_json::from_str::<Value>(if text.trim().is_empty() { "{}" } else { &text }) {
                 for (k, v) in m {
                     data.insert(k, v);
                 }
             }
-        }
         Session { path, data, modified: false }
     }
 

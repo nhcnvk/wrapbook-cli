@@ -173,11 +173,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
     }
     match run_matches(&mut ctx, &matches) {
         Ok(()) => {
-            if !ctx.repl && !ctx.dry_run && ctx.session.modified {
-                if let Err(e) = ctx.session.save() {
+            if !ctx.repl && !ctx.dry_run && ctx.session.modified
+                && let Err(e) = ctx.session.save() {
                     eprintln!("Warning: auto-save failed: {e}");
                 }
-            }
             0
         }
         Err(e) => {

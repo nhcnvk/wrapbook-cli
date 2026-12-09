@@ -67,11 +67,10 @@ pub fn run(ctx: &mut Ctx) -> Result<()> {
                 let _ = e.print();
             }
         }
-        if ctx.session.modified && !ctx.dry_run {
-            if let Err(e) = ctx.session.save() {
+        if ctx.session.modified && !ctx.dry_run
+            && let Err(e) = ctx.session.save() {
                 eprintln!("Warning: save failed: {e}");
             }
-        }
     }
     let _ = rl.save_history(&history);
     println!("Bye.");

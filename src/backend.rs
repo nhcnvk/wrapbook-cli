@@ -199,11 +199,10 @@ pub fn call_expr(func: &str, arg: &Value) -> String {
 fn navigate_in(cdp: &mut Cdp, sid: &str, url: &str, until: WaitUntil, timeout: Duration) -> Result<()> {
     cdp.drain(sid);
     let r = cdp.call(Some(sid), "Page.navigate", json!({"url": url}), timeout)?;
-    if let Some(e) = r["errorText"].as_str() {
-        if !e.is_empty() && e != "net::ERR_ABORTED" {
+    if let Some(e) = r["errorText"].as_str()
+        && !e.is_empty() && e != "net::ERR_ABORTED" {
             return Err(wb(format!("Could not open {url}: {e}")));
         }
-    }
     let ev = match until {
         WaitUntil::Load => "Page.loadEventFired",
         WaitUntil::DomContentLoaded => "Page.domContentEventFired",

@@ -108,7 +108,24 @@ pub fn arg_many(m: &ArgMatches, name: &str) -> Vec<String> {
 
 /// Pretty JSON, 2-space indent (as Python's `json.dumps(indent=2)`).
 pub fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+    ascii_escape(&serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string()))
+}
+
+/// Escape non-ASCII as `\uXXXX` (surrogate pairs above the BMP), like Python's `ensure_ascii`.
+/// Safe on serialized JSON: non-ASCII can only occur inside strings.
+pub fn ascii_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            let mut buf = [0u16; 2];
+            for u in ch.encode_utf16(&mut buf) {
+                out.push_str(&format!("\\u{:04x}", u));
+            }
+        }
+    }
+    out
 }
 
 /// Python `str(x)` of a JSON value: None -> "None", 1.0 -> "1.0", true -> "True", strings as-is.
@@ -177,7 +194,7 @@ pub fn comma_int(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);

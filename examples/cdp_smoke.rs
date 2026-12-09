@@ -15,7 +15,7 @@ fn main() {
         tab.fill("[name=t]", "multi\nline").unwrap();
         tab.select_option("[name=s]", "2").unwrap();
         tab.check("[name=c]").unwrap();
-        tab.set_input_files("[name=up]", &[upload.clone()]).unwrap();
+        tab.set_input_files("[name=up]", std::slice::from_ref(upload)).unwrap();
         println!("form {}", tab.form_data("#f").unwrap());
         println!("count {}", tab.count("input").unwrap());
         let st = tab.act_and_wait_response("() => document.querySelector('#post').click()", json!(null), "POST", "/api/thing", Duration::from_secs(10));

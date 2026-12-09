@@ -181,11 +181,10 @@ impl Cdp {
     pub fn pump(&mut self, d: Duration) -> Result<()> {
         let deadline = Instant::now() + d;
         while Instant::now() < deadline {
-            if let Some(v) = self.read_one()? {
-                if v.get("method").is_some() {
+            if let Some(v) = self.read_one()?
+                && v.get("method").is_some() {
                     self.buffer(v);
                 }
-            }
         }
         Ok(())
     }
@@ -204,11 +203,10 @@ impl Cdp {
             if start.elapsed() >= max {
                 return Ok(false);
             }
-            if let Some(v) = self.read_one()? {
-                if v.get("method").is_some() {
+            if let Some(v) = self.read_one()?
+                && v.get("method").is_some() {
                     self.buffer(v);
                 }
-            }
         }
     }
 

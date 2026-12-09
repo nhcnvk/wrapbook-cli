@@ -404,7 +404,6 @@ fn allowance_ref() {
 
 /// Needs `core::importers::parse_crewcall_report` (ported separately).
 #[test]
-#[ignore = "needs importers::parse_crewcall_report from the parse/importers port"]
 fn crewcall_mileage_report() {
     let days = crewcall_mileage(MILEAGE_CSV).unwrap();
     assert_eq!(days.len(), 1);
@@ -474,7 +473,6 @@ fn cli_add_bad_input_is_clean_json_error() {
 }
 
 #[test]
-#[ignore = "needs importers::parse_crewcall_report from the parse/importers port"]
 fn cli_import_crewcall_mileage_preview() {
     let d = tmpdir("import");
     let p = d.join("Report.csv");

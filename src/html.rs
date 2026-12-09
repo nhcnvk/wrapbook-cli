@@ -101,7 +101,7 @@ pub fn lines(el: ElementRef<'_>) -> Vec<String> {
     let joined: Vec<&str> = strings(el).collect();
     joined
         .join("\n")
-        .lines()
+        .split(['\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}'])
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .collect()
@@ -242,13 +242,13 @@ pub struct TextRef<'a> {
 /// `el.find(string=re)`: first text node under `el` that the regex matches (search semantics).
 pub fn find_string<'a>(el: ElementRef<'a>, pat: &Regex) -> Option<TextRef<'a>> {
     el.descendants().find_map(|n| match n.value() {
-        Node::Text(t) if pat.is_match(t) => Some(TextRef { id: n.id(), text: &**t }),
+        Node::Text(t) if pat.is_match(t) => Some(TextRef { id: n.id(), text: t }),
         _ => None,
     })
 }
 
 /// `node.find_next(string=pred)`: first text node after `node` (document order) satisfying `pred`.
-pub fn find_next_string<'a>(doc: &'a Html, node: NodeId, pred: impl Fn(&str) -> bool) -> Option<&'a str> {
+pub fn find_next_string(doc: &Html, node: NodeId, pred: impl Fn(&str) -> bool) -> Option<&str> {
     after(doc.root_element(), node).find_map(|n| match n.value() {
         Node::Text(t) if pred(t) => Some(&**t),
         _ => None,
