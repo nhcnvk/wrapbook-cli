@@ -177,7 +177,7 @@ Use the full path to the binary if it isn't on the PATH Claude Desktop sees. `WR
 ```bash
 wrapbook-cli mcp --http 127.0.0.1:8947 --path /some-long-random-secret/mcp
 ```
-This serves MCP's streamable HTTP transport on exactly the address you give (a bare port means `127.0.0.1`; nothing else is bound). There is no authentication of its own: keep it on localhost or a private network and put an authenticating proxy in front, and treat `--path` as a secret. Requests whose `Host` header isn't `localhost`, `127.0.0.1`, `::1` or the bind address get a 403; add others, such as the name a container uses to reach the host, with `--allowed-host host.docker.internal:8947` (repeatable).
+This serves MCP's streamable HTTP transport on exactly the address you give (a bare port means `127.0.0.1`; nothing else is bound). There is no authentication of its own: keep it on localhost or a private network and put an authenticating proxy in front, and treat `--path` as a secret (you can pass it as `WRAPBOOK_MCP_PATH` instead, e.g. from a systemd `EnvironmentFile`, so it doesn't show up in `ps`). Requests whose `Host` header isn't `localhost`, `127.0.0.1`, `::1` or the bind address get a 403; add others, such as the name a container uses to reach the host, with `--allowed-host host.docker.internal:8947` (repeatable).
 
 ## Safety model
 - `set-day`, `copy-day`, `clear-day` and `import --stage` only change local state, stored in `~/.config/wrapbook-cli/session.json` (override the directory with `WRAPBOOK_CLI_HOME`, the file with `WRAPBOOK_CLI_SESSION`).

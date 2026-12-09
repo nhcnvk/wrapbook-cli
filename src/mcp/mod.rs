@@ -35,8 +35,8 @@ pub fn command() -> Command {
         )
         .arg(Arg::new("stdio").long("stdio").action(ArgAction::SetTrue).conflicts_with("http").help("Speak MCP on stdin/stdout (default)"))
         .arg(Arg::new("http").long("http").value_name("ADDR").help("Serve streamable HTTP on ADDR, e.g. 127.0.0.1:8947 (or just a port)"))
-        .arg(Arg::new("path").long("path").value_name("PATH").default_value("/mcp").requires("http")
-            .help("URL path to serve under, e.g. /secret/mcp (treat it as a secret)"))
+        .arg(Arg::new("path").long("path").value_name("PATH").default_value("/mcp").env("WRAPBOOK_MCP_PATH").hide_env_values(true).requires("http")
+            .help("URL path to serve under, e.g. /secret/mcp (treat it as a secret; prefer WRAPBOOK_MCP_PATH so it isn't visible in `ps`)"))
         .arg(Arg::new("allowed_host").long("allowed-host").value_name("HOST[:PORT]").action(ArgAction::Append).requires("http")
             .help("Extra Host header value to accept (default: localhost, 127.0.0.1, ::1 and the bind address)"))
 }
