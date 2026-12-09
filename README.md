@@ -16,19 +16,19 @@ Every command can return JSON, so AI agents can use it too.
 ## How it works
 - Wrapbook's worker app is server-rendered Rails/Hotwire behind Cloudflare, and Auth0 asks for MFA on every new login, so a plain HTTP client can't hold a session.
 - Instead, `wrapbook-cli browser start` opens a **dedicated Chrome profile** with a local DevTools port (`127.0.0.1:9741`). You log in there once.
-- The CLI attaches to that Chrome over CDP with Playwright:
-  - **Reads** are same-origin requests made from inside the logged-in page. Your password and MFA never pass through the CLI.
-  - **Writes** open Wrapbook's real form in a tab and fill it the way a person would. A **dry run**, the default, reads back exactly what would be submitted and closes the tab without saving.
+- The CLI is one Rust binary with a small built-in Chrome DevTools Protocol client that attaches to that Chrome:
+  - **Reads** are same-origin `fetch()` calls made from inside the logged-in tab. Your password and MFA never pass through the CLI.
+  - **Writes** fill Wrapbook's real form in a background tab, the way a person would. A **dry run**, the default, reads back exactly what would be submitted and closes the tab without saving.
 
 More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Install
 ```bash
-git clone https://github.com/nhcnvk/wrapbook-cli && cd wrapbook-cli
-python3 -m venv .venv && .venv/bin/pip install -e .
-export PATH=$PWD/.venv/bin:$PATH
+cargo install --git https://github.com/nhcnvk/wrapbook-cli
+# or: git clone https://github.com/nhcnvk/wrapbook-cli && cd wrapbook-cli && cargo build --release
+#     (the binary is then target/release/wrapbook-cli)
 ```
-You need Google Chrome or Chromium installed. Playwright doesn't need to download a browser, since it attaches to your Chrome. If the Playwright driver fails with `libatomic.so.1` missing, install libatomic or `pip install "playwright<1.65"`.
+You need Rust 1.88+ (edition 2024; the code uses let chains) and Google Chrome or Chromium. There's no Playwright, Python or libatomic dependency: the binary talks to Chrome directly.
 
 ## Log in (once per Chrome session)
 ```bash
@@ -47,7 +47,7 @@ wrapbook-cli project list [--past]            # current projects with rate and k
 wrapbook-cli project use <project_id>         # pin a project for later commands
 wrapbook-cli project show                     # timecards: week ending, gross, status
 wrapbook-cli project contacts                 # production point of contact
-wrapbook-cli week list | week new <start>     # open a timecard for a week
+wrapbook-cli week list | week new <start>     # open a timecard for a week (dry run unless --apply)
 wrapbook-cli timecard use <timecard_id>       # pin a draft
 wrapbook-cli timecard show                    # Wrapbook's computed days, OT, penalties, allowances
 wrapbook-cli timecard set-day 2026-11-19 --start 8am --end 7pm --meal 1pm-2pm
@@ -58,6 +58,7 @@ wrapbook-cli timecard save --apply            # saves the draft
 wrapbook-cli timecard submit [--confirm]      # submit for approval
 wrapbook-cli notes list | notes add "text"    # notes to payroll on a timecard
 ```
+On day-rate deals Wrapbook records worked days only. `timecard save` then marks each staged day worked and doesn't send start/end/meal times, and the dry run says so (`worked_day_only`).
 
 **Kit/box fees and allowances**
 ```bash
@@ -99,10 +100,16 @@ wrapbook-cli tax list                         # W-4 / state / W-9 + year-end W-2
 wrapbook-cli tax download --year 2025 -o tax/
 wrapbook-cli tax download --kind withholding -o tax/
 wrapbook-cli onboarding status                # per project: onboarding state, I-9, unsigned documents; account to-dos
+wrapbook-cli invite list                      # project invites waiting for you
+wrapbook-cli invite accept <token|name>       # preview; --apply accepts the invite
+wrapbook-cli onboarding flow <wizard_id>      # where an onboarding wizard is: steps, current page
+wrapbook-cli onboarding confirm-details <wizard_id> [--apply]   # step 1 (personal details) exactly as pre-filled
 wrapbook-cli docs list <project_id> | docs download <project_id> -o docs/
 wrapbook-cli account show | account notifications | account support-files   # SSN/bank last 4 only
 ```
 Completing onboarding (e-signing, the I-9, W-4 flows) stays in Wrapbook on purpose, because those are legal attestations. `onboarding status` prints the link for anything still pending.
+
+`onboarding confirm-details` is the one onboarding step the CLI can take. It submits step 1 only, with the fields as Wrapbook pre-filled them, and never edits a field. When Wrapbook requires the worker's own certification checkbox, it refuses and tells you to tick it yourself. It never ticks attestations or e-signs.
 
 **Sick leave, contractor invoices, PCards, agents**
 ```bash
@@ -124,7 +131,7 @@ wrapbook-cli import crewcall-mileage "Job Report.csv" --check --file log.pdf
 Run `wrapbook-cli` with no arguments to start an interactive REPL.
 
 ## Safety model
-- `set-day`, `copy-day`, `clear-day` and `import --stage` only change local state, stored in `~/.config/wrapbook-cli/session.json`.
+- `set-day`, `copy-day`, `clear-day` and `import --stage` only change local state, stored in `~/.config/wrapbook-cli/session.json` (override the directory with `WRAPBOOK_CLI_HOME`, the file with `WRAPBOOK_CLI_SESSION`).
 - Every command that writes to Wrapbook is a **dry run** unless you pass `--apply`, and `timecard submit` needs `--confirm`. The global `--dry-run` flag overrides both.
 - **Writes are blocked until you've verified them.** The write path has been exercised only up to the final click, so every `--apply` and `--confirm` is refused until you check one real save. Do it once:
   1. Stage the days, then run `timecard save` and read the dry run.
@@ -142,11 +149,10 @@ Errors come back as `{"error": "...", "message": "..."}` with a non-zero exit. E
 
 ## Tests
 ```bash
-pip install -e ".[test]"
-pytest tests/test_core.py          # offline unit tests
-pytest                             # + live tests against your logged-in account (dry runs only, never saves)
+cargo test                                                      # offline: synthetic fixtures, no browser
+cargo test --test live -- --ignored --test-threads=1            # live: your logged-in account, dry runs only, never saves
 ```
-Live tests find their targets on your own account: a draft timecard, paid timecards, a kit fee and so on. Override any of them with `WRAPBOOK_TEST_*` variables (see `tests/live_targets.py`). Every dry-run test re-reads the draft afterwards and asserts nothing changed. See [docs/TESTING.md](docs/TESTING.md).
+Live tests find their targets on your own account: a draft timecard, paid timecards, a kit fee and so on. Override any of them with `WRAPBOOK_TEST_*` variables (listed at the top of `tests/live.rs`). Every dry-run test re-reads the draft afterwards and asserts nothing changed. They never pass `--apply` or `--confirm`, and they use a fresh temp dir as the CLI's state. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Not supported
 - Overnight wraps. The CLI warns about them, and Wrapbook's handling is unverified.

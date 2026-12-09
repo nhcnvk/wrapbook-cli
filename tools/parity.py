@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Parser parity harness: Python wrapbook_cli parsers vs the Rust `wrapbook-cli debug parse`.
 
-Run with the project venv (it imports wrapbook_cli and the Python tests):
+Needs the Python implementation (git tag v1-python), which is no longer in this tree:
 
-    .venv/bin/python tools/parity.py [--all] [--redact] [--py-tests tests/] [PATH ...]
+    git worktree add ../wrapbook-cli-py v1-python
+    python3 -m venv ../wrapbook-cli-py/.venv && ../wrapbook-cli-py/.venv/bin/pip install -e ../wrapbook-cli-py
+    cargo build
+    ../wrapbook-cli-py/.venv/bin/python tools/parity.py [--py-repo ../wrapbook-cli-py] [--all] [--redact] \\
+        [--py-tests ../wrapbook-cli-py/tests] [PATH ...]
+
+Run it with that venv's Python (it imports wrapbook_cli and bs4). The Python checkout is taken from
+`--py-repo` or $WRAPBOOK_PY_REPO (default: ../wrapbook-cli-py next to this repo).
 
 PATH is an HTML/CSV file or a directory of them. `--py-tests DIR` also feeds in every
 module-level string constant of DIR/test_*.py (the synthetic fixtures) plus DIR/fixtures/.
@@ -31,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+PY_REPO_DEFAULT = os.environ.get("WRAPBOOK_PY_REPO") or str(ROOT.parent / "wrapbook-cli-py")
 
 # Python name -> (module under wrapbook_cli, input kind). Must match `debug parsers`.
 PARSERS = {
@@ -293,6 +300,7 @@ def compare(py, rs, path="$", out=None):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="HTML/CSV files or directories")
+    ap.add_argument("--py-repo", default=PY_REPO_DEFAULT, help="Checkout of the Python version (tag v1-python); default $WRAPBOOK_PY_REPO or ../wrapbook-cli-py")
     ap.add_argument("--py-tests", help="Python tests dir: use its module-level fixture strings and fixtures/")
     ap.add_argument("--all", action="store_true", help="Run every parser on every input")
     ap.add_argument("--parser", action="append", help="Only these parsers (repeatable)")
@@ -305,6 +313,9 @@ def main(argv=None) -> int:
                     help="Also test up to N variants per HTML input, each with one element removed")
     ap.add_argument("--show-order", action="store_true", help="List order-only differences in the diffs too")
     a = ap.parse_args(argv)
+    if not (Path(a.py_repo) / "wrapbook_cli").is_dir():
+        ap.error(f"{a.py_repo} is not a Python checkout (no wrapbook_cli/); see the docstring for `git worktree add ... v1-python`")
+    sys.path.insert(0, str(Path(a.py_repo).resolve()))
 
     items = collect(a.paths, a.py_tests)
     if not items:

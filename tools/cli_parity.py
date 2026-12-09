@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """CLI surface parity: the Python Click tree vs the Rust clap tree (`wrapbook-cli debug commands`).
 
-    .venv/bin/python tools/cli_parity.py [--bin target/debug/wrapbook-cli]
+    ../wrapbook-cli-py/.venv/bin/python tools/cli_parity.py [--py-repo ../wrapbook-cli-py] [--bin target/debug/wrapbook-cli]
+
+Needs the Python implementation (git tag v1-python), which is no longer in this tree:
+`git worktree add ../wrapbook-cli-py v1-python`, then a venv there with `pip install -e .`, and run
+this script with that venv's Python (it imports wrapbook_cli and click). The checkout is taken from
+`--py-repo` or $WRAPBOOK_PY_REPO (default: ../wrapbook-cli-py next to this repo).
 
 Reports commands missing on either side and, per command, options/arguments whose names,
 types, required-ness, repeatability, defaults or choices differ. Exit code 1 on any gap.
@@ -11,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +24,7 @@ from pathlib import Path
 import click
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+PY_REPO_DEFAULT = os.environ.get("WRAPBOOK_PY_REPO") or str(ROOT.parent / "wrapbook-cli-py")
 
 GLOBAL = {"--json", "--dry-run", "--help", "--version"}
 
@@ -103,8 +109,12 @@ def rust_tree(binary: str) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--py-repo", default=PY_REPO_DEFAULT, help="Checkout of the Python version (tag v1-python); default $WRAPBOOK_PY_REPO or ../wrapbook-cli-py")
     ap.add_argument("--bin", default=str(ROOT / "target" / "debug" / "wrapbook-cli"))
     a = ap.parse_args(argv)
+    if not (Path(a.py_repo) / "wrapbook_cli").is_dir():
+        ap.error(f"{a.py_repo} is not a Python checkout (no wrapbook_cli/); see the docstring for `git worktree add ... v1-python`")
+    sys.path.insert(0, str(Path(a.py_repo).resolve()))
     py, rs = python_tree(), rust_tree(a.bin)
     gaps = 0
     for path in sorted(py):

@@ -12,8 +12,9 @@ description: >-
 
 # wrapbook-cli
 
-There's no public Wrapbook worker API. `wrapbook-cli` drives the user's own logged-in Wrapbook session in a
-dedicated Chrome (CDP `127.0.0.1:9741`) and fills Wrapbook's own forms. Wrapbook computes all hours, overtime,
+There's no public Wrapbook worker API. `wrapbook-cli` is a Rust binary that drives the user's own logged-in
+Wrapbook session in a dedicated Chrome (CDP `127.0.0.1:9741`): reads are same-origin fetches in the logged-in tab,
+writes fill Wrapbook's own forms in a background tab. Wrapbook computes all hours, overtime,
 meal penalties and pay; the CLI reads and reports them.
 
 ## Before anything
@@ -38,6 +39,8 @@ $W earnings summary --year 2026      # per production entity/project; w9_1099_mi
 $W tax list                          # withholding forms + year-end W-2/1099 ids
 $W onboarding status                 # per project: onboarding, I-9, pending signatures, finish_url
 $W docs list <pid>
+$W invite list                       # project invites waiting for the user
+$W onboarding flow <wizard_id>       # steps and current page of an onboarding wizard
 $W sick-leave show
 $W notes list <sid> --project <pid>
 $W allowance list <sid> --project <pid>
@@ -64,8 +67,13 @@ wrapbook-cli allowance add --kind mileage --date D --miles 42.5 --file log.pdf  
 wrapbook-cli allowance add --kind expense --date D --amount 22 --notes Parking --file receipt.pdf  # dry run
 wrapbook-cli sick-leave request --date D --hours H --project P        # dry run
 wrapbook-cli notes add "text" --timecard T --project P               # dry run
+wrapbook-cli invite accept <token|name>                              # dry run: preview the invite
+wrapbook-cli onboarding confirm-details <wizard_id>                  # dry run: step 1 exactly as pre-filled
 ```
 To actually write, add `--apply` (or `--confirm` for `timecard submit`).
+
+On day-rate deals Wrapbook records worked days only: `timecard save` marks each day worked and sends no times.
+The dry run says so (`worked_day_only`), so don't promise the user that start/end/meal times were recorded.
 
 ## Rules
 1. **Show the dry run and get the user's explicit OK before any `--apply` or `--confirm`.** Writes stay
@@ -76,9 +84,13 @@ To actually write, add `--apply` (or `--confirm` for `timecard submit`).
 3. Times accept `07:00`, `7am`, `7:30pm`, `19:30` or `7.5`. A meal is a range (`13:00-13:30`): at most 2 per day,
    and each must fall inside the shift. Overnight wraps produce a warning; ask the user to check them in Wrapbook.
 4. Onboarding, profile, bank, tax-withholding and notification settings are **read-only**. Never e-sign
-   documents or fill an I-9 or W-4. Give the user the `finish_url` from `onboarding status`.
+   documents, fill an I-9 or W-4, or tick an attestation. Give the user the `finish_url` from `onboarding status`.
+   The only onboarding write is `onboarding confirm-details --apply`: it submits step 1 as Wrapbook pre-filled it,
+   changes no field, and refuses when Wrapbook requires the worker's own certification checkbox. If it refuses, tell
+   the user to tick it themselves. Run it only after showing the dry run and getting an explicit OK.
 5. Tax PDFs and paystubs contain SSNs and wages. Save them only where the user asks, and never upload or send
    them anywhere unasked.
-6. `agent request --apply` notifies the production company. Only use it when the user explicitly asks.
+6. `agent request --apply` notifies the production company, and `invite accept --apply` joins a project. Only use
+   them when the user explicitly asks.
 7. Submitted timecards can't be edited; the production coordinator must reject them first.
 8. Errors come back as `{"error", "message"}` with a non-zero exit. Exit code 2 means a usage or safety-gate problem.

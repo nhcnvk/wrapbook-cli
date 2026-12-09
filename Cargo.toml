@@ -3,6 +3,8 @@ name = "wrapbook-cli"
 version = "2.0.0"
 edition = "2024"
 description = "Worker-side CLI for Wrapbook: timecards, kit/box fees, allowances, pay, tax documents. Drives your own logged-in Wrapbook session in Chrome."
+repository = "https://github.com/nhcnvk/wrapbook-cli"
+rust-version = "1.88"
 publish = false
 
 [[bin]]
