@@ -157,6 +157,24 @@ pub fn ensure_session_restore(profile: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Keep the long-running dedicated Chrome small: it only ever shows Wrapbook, so it needs no GPU,
+/// background services, sync, on-device models or preloaded UI. About a third less memory.
+const SLIM_CHROME_ARGS: &[&str] = &[
+    "--disable-gpu",
+    "--disable-software-rasterizer",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--disable-breakpad",
+    "--no-pings",
+    "--disable-domain-reliability",
+    "--disable-features=Translate,OptimizationHints,OptimizationGuideModelDownloading,OptimizationHintsFetching,\
+OptimizationTargetPrediction,OnDeviceModelService,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,\
+AutofillServerCommunication,BackForwardCache,LensOverlay,HistoryEmbeddings,WebUIOmniboxPopup,\
+OmniboxAimPopupWebUIContent,OmniboxPopupWebUIContent,SpareRendererForSitePerProcess,PreloadTopChromeWebUI",
+];
+
 /// Launch the dedicated Wrapbook Chrome with CDP, unless it's already up.
 pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> Result<Value> {
     if let Some(info) = cdp_version(Duration::from_secs(2)) {
@@ -171,7 +189,8 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
     cmd.arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--remote-debugging-port={port}"))
         .arg("--remote-debugging-address=127.0.0.1")
-        .args(["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--class=WrapbookChrome", "--restore-last-session"]);
+        .args(["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--class=WrapbookChrome", "--restore-last-session"])
+        .args(SLIM_CHROME_ARGS);
     if headless {
         cmd.arg("--headless=new");
     } else {
@@ -181,12 +200,14 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
             .or_else(|| std::env::var("WRAPBOOK_DISPLAY").ok().filter(|s| !s.is_empty()));
         let wb_display = std::env::var("WRAPBOOK_DISPLAY").ok().filter(|s| !s.is_empty());
         let wb_xauth = std::env::var_os("WRAPBOOK_XAUTHORITY").filter(|s| !s.is_empty());
+        let mut xauth_set = false;
         match disp {
             Some(d) => {
                 // WRAPBOOK_XAUTHORITY goes with WRAPBOOK_DISPLAY (e.g. a VNC display with its own
                 // auth file) and is only used when Chrome lands on that display.
                 if let (Some(x), true) = (&wb_xauth, wb_display.as_deref() == Some(d.as_str())) {
                     cmd.env("XAUTHORITY", x);
+                    xauth_set = true;
                 }
                 cmd.env("DISPLAY", d);
             }
@@ -196,7 +217,7 @@ pub fn start_browser(headless: bool, display: Option<&str>, wait: Duration) -> R
             }
             None => {}
         }
-        if std::env::var_os("XAUTHORITY").is_none() {
+        if !xauth_set && std::env::var_os("XAUTHORITY").is_none() {
             cmd.env("XAUTHORITY", home().join(".Xauthority"));
         }
     }
