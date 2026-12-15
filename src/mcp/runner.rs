@@ -48,6 +48,7 @@ impl Runner {
     /// Run the command lines in order in one context and return the last command's JSON.
     /// Stops at the first error. Reads are retried once on a fresh connection if a warm one failed.
     pub fn run_steps(&self, mode: Mode, steps: &[Vec<String>]) -> Result<Value> {
+        crate::backend::touch_activity();
         self.with_browser(|slot| {
             let warm = health_check(slot);
             let first = run_once(slot, mode, steps);

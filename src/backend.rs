@@ -157,6 +157,36 @@ pub fn ensure_session_restore(profile: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Optional hooks for running the dedicated Chrome on demand (both unset by default).
+/// `WRAPBOOK_START_CMD`: a shell command run when Chrome isn't up (e.g. start a virtual display,
+/// then `wrapbook-cli browser start --display :N`); connecting then waits up to 45 s for it.
+/// `WRAPBOOK_ACTIVITY_FILE`: touched on every connection and MCP call, so an external idle check
+/// can tell when Wrapbook was last used before stopping the browser.
+pub fn touch_activity() {
+    let Some(path) = std::env::var_os("WRAPBOOK_ACTIVITY_FILE").filter(|s| !s.is_empty()) else { return };
+    let path = PathBuf::from(path);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+fn start_on_demand() -> Option<Value> {
+    let cmd = std::env::var("WRAPBOOK_START_CMD").ok().filter(|s| !s.trim().is_empty())?;
+    let _ = Command::new("sh").arg("-c").arg(&cmd).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null()).status();
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    while std::time::Instant::now() < deadline {
+        if let Some(info) = cdp_version(Duration::from_secs(2)) {
+            return Some(info);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    None
+}
+
 /// Keep the long-running dedicated Chrome small: it only ever shows Wrapbook, so it needs no GPU,
 /// background services, sync, on-device models or preloaded UI. About a third less memory.
 const SLIM_CHROME_ARGS: &[&str] = &[
@@ -369,7 +399,8 @@ fn navigate_in(cdp: &mut Cdp, sid: &str, url: &str, until: WaitUntil, timeout: D
 
 impl Wrapbook {
     pub fn connect() -> Result<Wrapbook> {
-        let info = cdp_version(Duration::from_secs(2)).ok_or_else(|| {
+        touch_activity();
+        let info = cdp_version(Duration::from_secs(2)).or_else(start_on_demand).ok_or_else(|| {
             WbError::new(
                 "BrowserNotRunning",
                 format!(
